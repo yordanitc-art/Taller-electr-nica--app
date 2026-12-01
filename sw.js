@@ -3,7 +3,7 @@
 // - Sin internet (o con conexión muy lenta): usa la copia guardada, así la app funciona offline.
 // - Cuando hay una versión nueva del propio sw.js, la app muestra un aviso "Actualizar".
 // Si cambias algún archivo, sube el número de VERSION para renovar la caché.
-const VERSION = 'taller-v7';
+const VERSION = 'taller-v9';
 const NUCLEO = [
   './', './index.html', './manifest.json',
   './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
