@@ -11,6 +11,30 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+(function () {
+  var d = document.documentElement, KT = 'inventario_tema_v1', KL = 'inventario_letra_v1';
+  function leer(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function escribir(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  function efectivo(t) { return t === 'light' ? 'light' : (t === 'auto' && mq && mq.matches ? 'light' : 'dark'); }
+  function pintar() {
+    var t = leer(KT), l = leer(KL), e = efectivo(t);
+    d.setAttribute('data-theme', e);
+    if (l === 'g' || l === 'xg') d.setAttribute('data-letra', l); else d.removeAttribute('data-letra');
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', e === 'light' ? '#f4f2e9' : '#0c0916');
+  }
+  window.TLUX = {
+    tema: function () { var t = leer(KT); return (t === 'light' || t === 'auto') ? t : 'dark'; },
+    letra: function () { var l = leer(KL); return (l === 'g' || l === 'xg') ? l : 'n'; },
+    setTema: function (t) { escribir(KT, t); pintar(); },
+    setLetra: function (l) { escribir(KL, l); pintar(); }
+  };
+  if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (window.TLUX.tema() === 'auto') pintar(); });
+  pintar();
+})();
+</script>
 <style>
   :root {
     --bg: #0c0916;
@@ -517,6 +541,150 @@
     .red { padding: 5px 9px; font-size: .74rem; }
   }
 /*V9CSS-END*/
+/*V10CSS-BEGIN*/
+  /* =====================================================================
+     v10 · ESTILO ELECTRÓNICA (placa, pistas, LEDs, serigrafía) + TEMAS
+     ===================================================================== */
+  :root {
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --chrome: #0a0814;
+    --pad: #c4b5fd;
+    --display: #5cffa0;
+    --punto: rgba(167,139,250,.12);
+    --trama: radial-gradient(circle at 1px 1px, var(--punto) 1px, transparent 1.5px) 0 0 / 22px 22px;
+    --sim-bg: #0a0818; --sim-grid: rgba(167,139,250,.18); --sim-wire: #5eead4; --sim-part: #ece8ff; --sim-pin: #c4b5fd;
+    --sim-pos: #ff6b81; --sim-neg: #60a5fa; --sim-ok: #4ade80; --sim-warn: #fbbf24; --sim-text: #ede9fb; --sim-muted: #a198c0;
+    --sim-ch1: #ffd84d; --sim-ch2: #4dff88; --sim-ch3: #4dd8ff; --sim-ch4: #ff4dd2;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f4f2e9; --bg-2: #ebe8da; --card: #fffef9; --card-2: #ece8d8; --border: #cfc9b0;
+    --text: #1c1730; --muted: #5a5472; --accent: #6a3de0; --accent-2: #5b2fc9; --accent-rgb: 106,61,224;
+    --grad: linear-gradient(135deg, #7c4df0 0%, #5b21b6 100%);
+    --pendiente: #946000; --terminado: #157a3a; --desguazado: #c0243a;
+    --sombra: 0 6px 18px rgba(60,50,20,.18);
+    --chrome: #faf8ee;
+    --pad: #8a74d6; --display: #087a3c;
+    --trama: linear-gradient(rgba(30,110,70,.10) 1px, transparent 1px) 0 0 / 20px 20px, linear-gradient(90deg, rgba(30,110,70,.10) 1px, transparent 1px) 0 0 / 20px 20px;
+    --sim-bg: #fbfaf3; --sim-grid: rgba(30,110,70,.22); --sim-wire: #0f766e; --sim-part: #1c1730; --sim-pin: #6a3de0;
+    --sim-pos: #c0243a; --sim-neg: #1d4ed8; --sim-ok: #157a3a; --sim-warn: #b45309; --sim-text: #1c1730; --sim-muted: #5a5472;
+    --sim-ch1: #a16207; --sim-ch2: #15803d; --sim-ch3: #0e7490; --sim-ch4: #be185d;
+  }
+  html[data-letra="g"] { font-size: 112.5%; }
+  html[data-letra="xg"] { font-size: 125%; }
+
+  body {
+    font-size: 1rem;
+    background: radial-gradient(900px 380px at 50% -140px, rgba(124,58,237,.18), transparent 70%) no-repeat, var(--trama), var(--bg);
+    background-attachment: scroll;
+  }
+  html[data-theme="light"] body { background: var(--trama), var(--bg); }
+
+  /* barra superior: sin desenfoque (más fluido), con "pista" inferior */
+  .topbar { background: var(--chrome); -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }
+  .topbar::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none;
+    background: linear-gradient(90deg, var(--accent-2) 0, var(--accent-2) 56px, var(--border) 56px, var(--border) calc(100% - 24px), var(--accent-2) calc(100% - 24px));
+  }
+  .topbar h1 { font-family: var(--mono); font-size: 17px; letter-spacing: .1em; font-weight: 800; }
+  .topbar h1 small { font-size: 9.5px; letter-spacing: .2em; }
+  html[data-theme="light"] .marca svg { filter: none; }
+
+  /* tarjetas y paneles: pads (orificios) en las esquinas */
+  .panel, details.plegable, .resumen, .aviso-resp { position: relative; }
+  .panel::before, details.plegable::before, .resumen::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; opacity: .6;
+    background:
+      radial-gradient(circle at 9px 9px, transparent 1.2px, var(--pad) 1.6px, var(--pad) 3px, transparent 3.5px),
+      radial-gradient(circle at calc(100% - 9px) 9px, transparent 1.2px, var(--pad) 1.6px, var(--pad) 3px, transparent 3.5px),
+      radial-gradient(circle at 9px calc(100% - 9px), transparent 1.2px, var(--pad) 1.6px, var(--pad) 3px, transparent 3.5px),
+      radial-gradient(circle at calc(100% - 9px) calc(100% - 9px), transparent 1.2px, var(--pad) 1.6px, var(--pad) 3px, transparent 3.5px);
+  }
+  /* serigrafía: referencia tipo "U1" delante de cada título de panel */
+  main.vista { counter-reset: ref; }
+  .panel > h2::before {
+    counter-increment: ref; content: "U" counter(ref);
+    font-family: var(--mono); font-size: .62em; font-weight: 800; letter-spacing: .06em; color: var(--accent);
+    padding: 2px 6px; margin-right: 8px; border: 1px solid var(--border); border-radius: 5px; vertical-align: .18em;
+  }
+
+  /* estados como LEDs */
+  .badge::before, .pill.led::before {
+    content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%;
+    background: currentColor; box-shadow: 0 0 7px currentColor; vertical-align: .05em;
+  }
+  .chip.on::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 8px var(--accent); vertical-align: .08em;
+  }
+
+  /* lecturas con aspecto de display */
+  .calc-res .linea strong, .md-res strong, .datos-panel .linea span:last-child, .res-led b {
+    font-family: var(--mono); color: var(--display); text-shadow: 0 0 6px rgba(92,255,160,.3);
+  }
+  html[data-theme="light"] .calc-res .linea strong, html[data-theme="light"] .md-res strong,
+  html[data-theme="light"] .datos-panel .linea span:last-child, html[data-theme="light"] .res-led b { text-shadow: none; }
+
+  /* botones tipo pulsador */
+  .btn { box-shadow: 0 3px 0 rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.1); transition: transform .06s, box-shadow .06s, filter .15s; }
+  .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.05); }
+  .btn-primary { box-shadow: 0 3px 0 #4c1d95, 0 8px 18px rgba(124,58,237,.3), inset 0 1px 0 rgba(255,255,255,.25); }
+  .btn-primary:active { box-shadow: 0 1px 0 #4c1d95, inset 0 1px 0 rgba(255,255,255,.15); }
+  .btn-danger, .btn:disabled { box-shadow: none; }
+  html[data-theme="light"] .btn { box-shadow: 0 3px 0 rgba(60,50,20,.25), inset 0 1px 0 rgba(255,255,255,.6); }
+  html[data-theme="light"] .btn-primary { box-shadow: 0 3px 0 #4c1d95, 0 8px 16px rgba(106,61,224,.25), inset 0 1px 0 rgba(255,255,255,.3); }
+
+  /* foco: pista iluminada */
+  input:focus, select:focus, textarea:focus, .search:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 14px rgba(var(--accent-rgb), .35);
+  }
+  html[data-theme="light"] input[type=text], html[data-theme="light"] input[type=number], html[data-theme="light"] select,
+  html[data-theme="light"] textarea { background: #fff; }
+
+  /* barra inferior como regleta de pines */
+  .nav { background: var(--chrome); }
+  .nav::before {
+    content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; pointer-events: none;
+    background: linear-gradient(90deg, var(--accent-2), var(--border) 30%, var(--border) 70%, var(--accent-2));
+  }
+  .tab { font-size: 11px; letter-spacing: -.01em; }
+  .tab.on::before { box-shadow: 0 0 10px var(--accent); }
+  html[data-theme="light"] .tab.on { color: var(--accent); }
+  .tab .l-c { display: none; }
+  @media (max-width: 359px) {
+    .tab { font-size: 10.5px; letter-spacing: -.03em; }
+    .tab .l-l { display: none; }
+    .tab .l-c { display: inline; }
+  }
+  .busq-top { background: var(--chrome); }
+
+  /* rendimiento: las listas largas solo se pintan cuando están cerca de la pantalla */
+  #lista > .card, #listaPiezas > .card { content-visibility: auto; contain-intrinsic-size: auto 150px; }
+  #listaCat > .cat-item, .cat-item { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+
+  /* resumen de Inventario */
+  .resumen { margin: 0 0 14px; padding: 14px 16px 16px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); }
+  .resumen h2 { margin: 0 0 10px; font-size: .78rem; font-family: var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .res-leds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .res-led { min-width: 0; text-align: center; padding: 8px 2px 6px; min-height: 64px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); cursor: pointer; color: var(--text); position: relative; }
+  .res-led b { display: block; font-size: 1.45rem; line-height: 1.15; }
+  .res-led span { display: block; overflow: hidden; text-overflow: ellipsis; font-size: .66rem; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+  .res-led i { position: absolute; top: 7px; left: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--led); box-shadow: 0 0 7px var(--led); vertical-align: .05em; }
+  .res-led.p { --led: var(--pendiente); } .res-led.t { --led: var(--terminado); } .res-led.d { --led: var(--desguazado); }
+  .res-pie { display: grid; gap: 8px; margin-top: 10px; }
+  .res-pie button { min-height: 46px; padding: 8px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); color: var(--text); text-align: left; cursor: pointer; font-size: .92rem; }
+  .res-pie button.alerta { border-color: var(--pendiente); }
+  .res-pie button b { font-family: var(--mono); color: var(--display); }
+  html[data-theme="light"] .res-pie button b { color: var(--display); }
+  .apariencia { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  @media (max-width: 380px) { .apariencia { grid-template-columns: 1fr; } }
+  @media (max-width: 360px) {
+    .topbar h1 { font-size: 15px; letter-spacing: .06em; }
+    .topbar h1 small { font-size: 8.5px; letter-spacing: .1em; }
+    .res-led span { font-size: .62rem; }
+  }
+  .search, input[type=search] { text-overflow: ellipsis; }
+/*V10CSS-END*/
 </style>
 </head>
 <body>
@@ -552,6 +720,8 @@
     <button class="chip on" id="tabEq" type="button">📦 Equipos</button>
     <button class="chip" id="tabPz" type="button">🔩 Piezas (stock)</button>
   </div>
+
+  <section class="resumen" id="resumen" aria-label="Resumen del taller"></section>
 
   <div class="aviso-resp" id="avisoResp" hidden></div>
 
@@ -906,7 +1076,7 @@
   <button class="tab" id="tab-comp" type="button" role="tab" aria-selected="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6M9 12h6"/></svg>Catálogo</button>
   <button class="tab" id="tab-herr" type="button" role="tab" aria-selected="false">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M16 15h0"/></svg>Herramientas</button>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M16 15h0"/></svg><span class="l-l">Herramientas</span><span class="l-c">Herram.</span></button>
 </nav>
 
 <div class="busq" id="busq" hidden role="dialog" aria-label="Buscar en todo">
@@ -1154,6 +1324,7 @@
   }
 
   function render() {
+    if (window.TLR) window.TLR.pedir();
     var visibles = filtrados();
     lista.textContent = '';
     pintarFiltros();
@@ -1639,6 +1810,7 @@
   }
 
   function renderPiezas() {
+    if (window.TLR) window.TLR.pedir();
     var visibles = piezasFiltradas();
     pChips.textContent = '';
     chipP('Todas', 'Todas');
@@ -1908,6 +2080,19 @@
       aviso('Listo ✔');
     });
     fRec.appendChild(sRec); cuerpo.appendChild(fRec);
+    if (window.TLUX) {
+      var ap = el('div', 'apariencia'); ap.style.marginTop = '4px';
+      function selector(id, rotulo, opciones, valor, alCambiar) {
+        var f = el('div', 'field'), l = el('label', '', rotulo); l.setAttribute('for', id); f.appendChild(l);
+        var sl = el('select'); sl.id = id;
+        opciones.forEach(function (o) { var op = el('option', '', o[1]); op.value = o[0]; sl.appendChild(op); });
+        sl.value = valor; sl.addEventListener('change', function () { alCambiar(sl.value); });
+        f.appendChild(sl); return f;
+      }
+      ap.appendChild(selector('selTema', 'Tema', [['dark', 'Oscuro (placa)'], ['light', 'Claro (papel milimetrado)'], ['auto', 'Automático (del teléfono)']], window.TLUX.tema(), window.TLUX.setTema));
+      ap.appendChild(selector('selLetra', 'Tamaño de letra', [['n', 'Normal'], ['g', 'Grande'], ['xg', 'Muy grande']], window.TLUX.letra(), window.TLUX.setLetra));
+      cuerpo.appendChild(ap);
+    }
     cuerpo.appendChild(boton('btn btn-primary', '⬇ Exportar respaldo completo', exportar));
     if (puedeCompartirArchivos()) {
       var bc = boton('btn btn-sec', '📤 Compartir respaldo (WhatsApp, Drive…)', compartirRespaldo);
@@ -1970,6 +2155,7 @@
   window.TLD = {
     equipos: function () { return equipos; },
     piezas: function () { return piezas; },
+    necesitaCompra: necesitaCompra,
     reparaciones: function () { return leerRepsLS(); },
     leerArr: leerArr, leerObj: leerObj, escribir: escribir,
     CLAVE_MED: CLAVE_MED, CLAVE_PERF: CLAVE_PERF,
@@ -6612,7 +6798,9 @@
     cuerpo.appendChild(zf);
   }
 
+  var catListo = false;
   function render() {
+    catListo = true;
     var q = norm(buscar.value);
     var palabras = q ? q.split(' ') : [];
     var res = CAT.filter(function (it) {
@@ -6665,7 +6853,10 @@
   buscar.addEventListener('input', render);
 
   pintarChips();
-  render();
+  /* el primer dibujado de las 177 fichas se hace al quedar libre el navegador o al abrir la pestaña (arranque más rápido) */
+  function renderInicial() { if (!catListo) render(); }
+  if (window.requestIdleCallback) window.requestIdleCallback(renderInicial, { timeout: 2500 }); else setTimeout(renderInicial, 900);
+  $('tab-comp').addEventListener('click', renderInicial, true);
 
   /* ---------- Puente hacia el buscador global y los enlaces "Ver en el catálogo" ---------- */
   var GENERICAS = ['con', 'del', 'las', 'los', 'una', 'para', 'por', 'tipo', 'pieza', 'piezas', 'tengo', 'unos', 'unas', 'mis'];
@@ -6755,7 +6946,7 @@
   }
   H.mostrar = mostrar;
   H.abrir = function (id) { window.irA('herr'); mostrar(id); };
-  H.iniciar = function () { if (H.secs.length) mostrar(H.secs[0].id); };
+  H.iniciar = function () { if (!H.activa && H.secs.length) mostrar(H.secs[0].id); };
 
   /* =====================================================================
      BUSCADOR GLOBAL
@@ -8324,10 +8515,86 @@
   };
 })();
 
+/* =====================================================================
+   v10 · RESUMEN del taller (Inventario) y arranque diferido de lo pesado
+   ===================================================================== */
 (function () {
   'use strict';
-  window.TLH.iniciar();
-  if (window.TLD && window.TLD.refrescarEquipos) window.TLD.refrescarEquipos();   // para que las tarjetas muestren el botón de circuito probable
+  var TL = window.TL, $ = TL.$, el = TL.el, D = window.TLD;
+  var caja = $('resumen'), pend = false;
+
+  function dias() {
+    var u = 0; try { u = parseInt(localStorage.getItem('inventario_ultimo_respaldo_v1'), 10) || 0; } catch (e) {}
+    return u ? Math.floor((Date.now() - u) / 86400000) : -1;
+  }
+  function limiteDias() { var d = 7; try { var v = parseInt(localStorage.getItem('inventario_respaldo_dias_v1'), 10); if (isFinite(v) && v >= 0) d = v; } catch (e) {} return d; }
+
+  function led(clase, n, texto, estado) {
+    var b = el('button', 'res-led ' + clase); b.type = 'button';
+    b.appendChild(el('b', '', String(n)));
+    var s = el('span'); s.appendChild(el('i')); s.appendChild(document.createTextNode(texto)); b.appendChild(s);
+    b.addEventListener('click', function () {
+      $('tabEq').click();
+      var chips = document.querySelectorAll('#vista-inv .filtros .chip');
+      for (var i = 0; i < chips.length; i++) if (chips[i].textContent.indexOf(estado) === 0) { chips[i].click(); break; }
+      var l = $('lista'); if (l && l.scrollIntoView) l.scrollIntoView({ block: 'start' });
+    });
+    return b;
+  }
+
+  function pintar() {
+    pend = false;
+    if (!caja || !D) return;
+    var eq = D.equipos(), pz = D.piezas();
+    caja.textContent = '';
+    if (!eq.length && !pz.length) { caja.hidden = true; return; }
+    caja.hidden = false;
+    caja.appendChild(el('h2', '', 'Resumen del taller'));
+    var c = { Pendiente: 0, Terminado: 0, Desguazado: 0 };
+    eq.forEach(function (e) { if (c[e.estado] !== undefined) c[e.estado]++; });
+    var g = el('div', 'res-leds');
+    g.appendChild(led('p', c.Pendiente, 'Pendientes', 'Pendiente'));
+    g.appendChild(led('t', c.Terminado, 'Terminados', 'Terminado'));
+    g.appendChild(led('d', c.Desguazado, 'Desguazados', 'Desguazado'));
+    caja.appendChild(g);
+    var pie = el('div', 'res-pie');
+    var faltan = pz.filter(D.necesitaCompra).length;
+    var b1 = el('button', faltan ? 'alerta' : ''); b1.type = 'button';
+    b1.appendChild(document.createTextNode('🛒 Piezas por reponer: ')); b1.appendChild(el('b', '', String(faltan)));
+    b1.addEventListener('click', function () {
+      $('tabPz').click();
+      var bc = $('btnCompras'), pc = $('panelCompras');
+      if (bc && pc && pc.hidden) bc.click();
+      if (pc && pc.scrollIntoView) pc.scrollIntoView({ block: 'start' });
+    });
+    pie.appendChild(b1);
+    var d = dias(), lim = limiteDias();
+    var b2 = el('button', (lim && (d < 0 || d >= lim)) ? 'alerta' : ''); b2.type = 'button';
+    b2.appendChild(document.createTextNode('💾 Último respaldo: '));
+    b2.appendChild(el('b', '', d < 0 ? 'nunca' : (d === 0 ? 'hoy' : 'hace ' + d + (d === 1 ? ' día' : ' días'))));
+    b2.addEventListener('click', function () {
+      var x = $('btnExportar'); if (x && x.scrollIntoView) x.scrollIntoView({ block: 'center' });
+    });
+    pie.appendChild(b2);
+    caja.appendChild(pie);
+  }
+
+  window.TLR = {
+    pedir: function () { if (pend) return; pend = true; (window.requestAnimationFrame || setTimeout)(pintar); },
+    pintar: pintar
+  };
+  pintar();
+
+  /* Lo pesado se prepara cuando el navegador queda libre (o al abrir la pestaña): el arranque es más ligero */
+  var hecho = false;
+  function preparar() {
+    if (hecho) return; hecho = true;
+    window.TLH.iniciar();
+    if (D && D.refrescarEquipos) D.refrescarEquipos();      // las tarjetas muestran el botón de circuito probable
+  }
+  window.TLPREP = preparar;
+  if (window.requestIdleCallback) window.requestIdleCallback(preparar, { timeout: 2000 }); else setTimeout(preparar, 700);
+  ['tab-herr', 'btnBuscarTodo'].forEach(function (id) { var b = $(id); if (b) b.addEventListener('click', preparar, true); });
 })();
 
 /*V9-END*/
