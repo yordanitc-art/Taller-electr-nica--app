@@ -3,11 +3,11 @@
 // - Sin internet (o con conexión muy lenta): usa la copia guardada, así la app funciona offline.
 // - Cuando hay una versión nueva del propio sw.js, la app muestra un aviso "Actualizar".
 // Si cambias algún archivo, sube el número de VERSION para renovar la caché.
-const VERSION = 'taller-v10';
+const VERSION = 'taller-v11';
 const NUCLEO = [
   './', './index.html', './manifest.json',
   './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
-  './apple-touch-icon.png', './favicon-64.png'
+  './apple-touch-icon.png', './favicon-64.png', './sim.js'
 ];
 const ESPERA_RED_MS = 4000;
 

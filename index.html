@@ -684,6 +684,9 @@
     .res-led span { font-size: .62rem; }
   }
   .search, input[type=search] { text-overflow: ellipsis; }
+
+/* v11: el aviso ocupa lo que mide su texto (antes se partía en una columna estrecha por estar anclado a left:50%) */
+.toast { width: max-content; max-width: 90vw; }
 /*V10CSS-END*/
 </style>
 </head>
@@ -1527,18 +1530,32 @@
 
   var CLAVE_MED = 'inventario_mediciones_v1';
   var CLAVE_PERF = 'inventario_perfiles_v1';
+  var CLAVE_SIMG = 'inventario_sim_guardados_v1', CLAVE_SIMA = 'inventario_sim_v1';
+  /* Simulador: circuitos guardados y circuito en curso. Aquí solo se valida la forma;
+     el propio simulador vuelve a sanear cada circuito cuando lo abre. */
+  function limpiarSimG(x) {
+    if (!x || typeof x !== 'object' || !x.doc || typeof x.doc !== 'object' || !Array.isArray(x.doc.partes) || x.doc.partes.length > 600) return null;
+    if (x.doc.cables !== undefined && (!Array.isArray(x.doc.cables) || x.doc.cables.length > 4000)) return null;
+    var tam = 0; try { tam = JSON.stringify(x.doc).length; } catch (e) { return null; }
+    if (tam > 400000) return null;
+    var td = +x.tdiv, o = { id: txt(x.id, 40) || crearId(), nombre: txt(x.nombre, 40).trim() || 'Circuito', fecha: isFinite(+x.fecha) && +x.fecha > 0 ? +x.fecha : Date.now(), doc: x.doc };
+    if (td >= 1e-6 && td <= 100) o.tdiv = td;
+    return o;
+  }
+  function leerSimG() { return (leerArr(CLAVE_SIMG) || []).map(limpiarSimG).filter(Boolean); }
   var CLAVE_RESP_DIAS = 'inventario_respaldo_dias_v1';
   var CLAVE_RESP_POS = 'inventario_respaldo_pospuesto_v1';
   var CLAVE_RESP_BASE = 'inventario_respaldo_base_v1';
 
   function hayDatosGuardados() {
     return !!(equipos.length || piezas.length || leerRepsLS().length || Object.keys(leerObj(CLAVE_CU)).length ||
-      Object.keys(leerObj(CLAVE_CF)).length || (leerArr(CLAVE_MED) || []).length || Object.keys(leerObj(CLAVE_PERF)).length);
+      Object.keys(leerObj(CLAVE_CF)).length || (leerArr(CLAVE_MED) || []).length || Object.keys(leerObj(CLAVE_PERF)).length || (leerArr(CLAVE_SIMG) || []).length);
   }
   /* Arma el paquete completo del respaldo (fotos incluidas) */
   function construirPaquete() {
     var repsLS = leerRepsLS(), circ = leerObj(CLAVE_CU), marcas = leerObj(CLAVE_CM), fcat = leerObj(CLAVE_CF);
     var meds = leerArr(CLAVE_MED) || [], perf = leerObj(CLAVE_PERF);
+    var simG = leerSimG(), simA = limpiarSimG(leerObj(CLAVE_SIMA));
     if (!hayDatosGuardados()) return Promise.resolve(null);
     return Promise.all(equipos.map(function (e) {
       return fotoDe(e).then(function (src) {
@@ -1551,7 +1568,8 @@
         version: 4, app: 'inventario-taller', exportado: new Date().toISOString(),
         equipos: eqs, piezas: piezas, reparaciones: repsLS,
         circuitos: circ, marcas: marcas, fotosCatalogo: fcat,
-        mediciones: meds, perfiles: perf
+        mediciones: meds, perfiles: perf,
+        simulador: { guardados: simG, actual: simA }
       };
     });
   }
@@ -1658,13 +1676,14 @@
     lector.onload = function () {
       var datos;
       try { datos = JSON.parse(lector.result); } catch (e) { aviso('El archivo no es un JSON válido'); return; }
-      var listaEq, listaPz = [], listaRp = [], listaMd = [], extra = { circuitos: {}, marcas: {}, fotosCatalogo: {}, perfiles: {} };
+      var listaEq, listaPz = [], listaRp = [], listaMd = [], simImp = null, extra = { circuitos: {}, marcas: {}, fotosCatalogo: {}, perfiles: {} };
       if (Array.isArray(datos)) { listaEq = datos; }
-      else if (datos && typeof datos === 'object' && (Array.isArray(datos.equipos) || Array.isArray(datos.piezas) || Array.isArray(datos.reparaciones) || Array.isArray(datos.mediciones) || datos.circuitos || datos.perfiles)) {
+      else if (datos && typeof datos === 'object' && (Array.isArray(datos.equipos) || Array.isArray(datos.piezas) || Array.isArray(datos.reparaciones) || Array.isArray(datos.mediciones) || datos.circuitos || datos.perfiles || datos.simulador)) {
         listaEq = Array.isArray(datos.equipos) ? datos.equipos : [];
         listaPz = Array.isArray(datos.piezas) ? datos.piezas : [];
         listaRp = Array.isArray(datos.reparaciones) ? datos.reparaciones : [];
         listaMd = Array.isArray(datos.mediciones) ? datos.mediciones : [];
+        if (datos.simulador && typeof datos.simulador === 'object') { simImp = datos.simulador; }
         ['circuitos', 'marcas', 'fotosCatalogo', 'perfiles'].forEach(function (k) {
           if (datos[k] && typeof datos[k] === 'object' && !Array.isArray(datos[k])) extra[k] = datos[k];
         });
@@ -1706,10 +1725,21 @@
       });
       var pfAct = leerObj(CLAVE_PERF), nPf = Object.keys(extra.perfiles).filter(function (k) { return !pfAct[k] && extra.perfiles[k] && typeof extra.perfiles[k] === 'object'; }).length;
 
-      if (!nuevos.length && !nuevasP.length && !nuevasR.length && !nCirc && !nFc && !nMar && !nuevasM.length && !nPf) { aviso('No hay datos nuevos para importar'); return; }
+      var simAct = leerSimG(), idsSim = {}, nomSim = {}, nuevosSim = [];
+      simAct.forEach(function (g) { idsSim[g.id] = 1; nomSim[g.nombre] = 1; });
+      (simImp && Array.isArray(simImp.guardados) ? simImp.guardados.slice(0, 40) : []).forEach(function (x) {
+        var g = limpiarSimG(x);
+        if (!g || idsSim[g.id]) return;
+        var base = g.nombre, k = 2; while (nomSim[g.nombre]) g.nombre = base.slice(0, 34) + ' (' + (k++) + ')';
+        idsSim[g.id] = 1; nomSim[g.nombre] = 1; nuevosSim.push(g);
+      });
+      var simActual = (simImp && !localStorage.getItem(CLAVE_SIMA)) ? limpiarSimG(simImp.actual) : null;
+
+      if (!nuevos.length && !nuevasP.length && !nuevasR.length && !nCirc && !nFc && !nMar && !nuevasM.length && !nPf && !nuevosSim.length && !simActual) { aviso('No hay datos nuevos para importar'); return; }
       var partes = [nuevos.length + ' equipos', nuevasP.length + ' piezas', nuevasR.length + ' reparaciones'];
       if (nuevasM.length) partes.push(nuevasM.length + ' mediciones');
       if (nPf) partes.push(nPf + ' perfiles de equipo');
+      if (nuevosSim.length) partes.push(nuevosSim.length + ' circuitos del simulador');
       if (nCirc) partes.push(nCirc + ' circuitos propios');
       if (nFc) partes.push(nFc + ' fotos del catálogo');
       if (!confirm('Se agregarán ' + partes.join(', ') + ' (solo lo que aún no tienes). ¿Continuar?')) return;
@@ -1718,6 +1748,9 @@
       if (nuevasR.length && !escribir(CLAVE_R1, nuevasR.concat(repsAct))) return;
       if (!(guardar(copiaE) && guardarP(copiaP))) return;
       if (nuevasM.length) escribir(CLAVE_MED, nuevasM.concat(medAct));
+      if (nuevosSim.length) escribir(CLAVE_SIMG, nuevosSim.concat(simAct).slice(0, 40));
+      if (simActual) { var o = { doc: simActual.doc, nombre: simActual.nombre }; if (simActual.tdiv) o.tdiv = simActual.tdiv; escribir(CLAVE_SIMA, o); }
+      if (window.TLH && window.TLH.refrescarSim) window.TLH.refrescarSim();
       var rPf = fusionar(CLAVE_PERF, extra.perfiles, function (k, v) { return v && typeof v === 'object'; });
       var r1 = fusionar(CLAVE_CU, extra.circuitos, function (k) { return k.indexOf('u_') === 0 && extra.circuitos[k] && typeof extra.circuitos[k] === 'object'; });
       var r2 = fusionar(CLAVE_CM, extra.marcas, function (k, v) { return v && typeof v === 'object'; });
@@ -2030,6 +2063,8 @@
     linea(cuerpo, 'Fotos del catálogo', String(fcat));
     var nMed = (leerArr(CLAVE_MED) || []).length, nPerf = Object.keys(leerObj(CLAVE_PERF)).length;
     if (nMed || nPerf) linea(cuerpo, 'Mediciones y perfiles', nMed + ' · ' + nPerf);
+    var nSim = (leerArr(CLAVE_SIMG) || []).length;
+    if (nSim) linea(cuerpo, 'Circuitos del simulador', String(nSim));
 
     var ult = parseInt(localStorage.getItem(CLAVE_RESP), 10);
     var hayDatos = equipos.length || piezas.length || reps.length || circ;
@@ -8595,6 +8630,99 @@
   window.TLPREP = preparar;
   if (window.requestIdleCallback) window.requestIdleCallback(preparar, { timeout: 2000 }); else setTimeout(preparar, 700);
   ['tab-herr', 'btnBuscarTodo'].forEach(function (id) { var b = $(id); if (b) b.addEventListener('click', preparar, true); });
+})();
+
+/* =====================================================================
+   v11 · SIMULADOR DE CIRCUITOS: sección en Herramientas + carga diferida de sim.js
+   El simulador (sim.js, ~180 KB) NO se carga al arrancar: solo cuando lo abres,
+   así la app sigue arrancando igual de rápido.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var TL = window.TL, el = TL.el, aviso = TL.aviso, boton = TL.boton, H = window.TLH;
+  var CLAVE_ACT = 'inventario_sim_v1', CLAVE_GUARD = 'inventario_sim_guardados_v1';
+  var EJ = [
+    ['led', 'LED con resistencia', 'Básico'], ['divisor', 'Divisor de voltaje', 'Básico'], ['zener', 'Regulador con diodo Zener', 'Básico'],
+    ['bjt', 'Transistor como interruptor', 'Básico'], ['filtrorc', 'Filtro RC (paso bajo)', 'Básico'], ['fusible', 'Fusible que protege un circuito', 'Básico'],
+    ['mediaonda', 'Rectificador de media onda con filtro', 'Intermedio'], ['puente', 'Puente rectificador con filtro', 'Intermedio'],
+    ['mosfet', 'MOSFET controlando una carga', 'Intermedio'], ['opamp', 'Amplificador no inversor (op-amp)', 'Intermedio'],
+    ['ne555', 'Oscilador 555 (LED intermitente)', 'Intermedio'], ['trafo', 'Transformador reductor 110 V → 12 V', 'Intermedio'],
+    ['fuente5v', 'Fuente de 5 V (puente + 7805)', 'Avanzado'], ['rele', 'Relé accionado con transistor', 'Avanzado']
+  ];
+  var cargando = false;
+
+  function ultimo() {
+    try {
+      var j = JSON.parse(localStorage.getItem(CLAVE_ACT) || 'null');
+      if (j && j.doc && Array.isArray(j.doc.partes) && j.doc.partes.length) return { nombre: String(j.nombre || 'Circuito').slice(0, 40), n: j.doc.partes.length };
+    } catch (e) {}
+    return null;
+  }
+  function nGuardados() {
+    try { var a = JSON.parse(localStorage.getItem(CLAVE_GUARD) || '[]'); return Array.isArray(a) ? a.length : 0; } catch (e) { return 0; }
+  }
+
+  /* Carga sim.js una sola vez. Si no hay conexión y aún no se descargó, avisa con claridad. */
+  function cargarSim(cb) {
+    if (window.TLSIMUI && window.TLSIMUI.abrir) { cb(); return; }
+    if (cargando) return;
+    cargando = true;
+    aviso('Cargando el simulador…');
+    var s = document.createElement('script');
+    s.src = 'sim.js';
+    s.onload = function () {
+      cargando = false;
+      if (window.TLSIMUI && window.TLSIMUI.abrir) { window.TLSIMUI.alCerrar = function () { if (H.refrescarSim) H.refrescarSim(); }; cb(); }
+      else aviso('El simulador no pudo iniciarse. Cierra y vuelve a abrir la app.');
+    };
+    s.onerror = function () {
+      cargando = false; if (s.parentNode) s.parentNode.removeChild(s);
+      aviso('No se pudo cargar el simulador. Abre la app una vez con internet para descargarlo (después funciona sin conexión).');
+    };
+    document.head.appendChild(s);
+  }
+  function abrirSim(despues) {
+    cargarSim(function () { window.TLSIMUI.abrir(); if (despues) setTimeout(despues, 30); });
+  }
+  window.TLSIMABRIR = abrirSim;
+
+  H.registrar('sim', '⚡ Simulador', function (cont) {
+    cont.appendChild(el('p', 'ayuda', 'Arma circuitos con resistencias, capacitores, diodos, transistores, op-amps, 555, transformadores y más. Toca una pieza para cambiar su valor dentro de rangos reales y mira voltajes, corrientes y formas de onda con el osciloscopio, sin quemar nada.'));
+    cont.appendChild(el('p', 'ayuda', 'Los modelos son genéricos y aproximados: sirven para entender y comparar cómo se comporta un circuito, no reemplazan el multímetro ni el datasheet de una pieza concreta. Todavía no incluye microcontroladores.'));
+
+    var resumen = el('p', 'ayuda'); resumen.style.fontWeight = '600';
+    var bAbrir = boton('btn btn-primary', '⚡ Abrir simulador', function () { abrirSim(); });
+    cont.appendChild(bAbrir);
+    cont.appendChild(resumen);
+
+    var bBlanco = boton('btn btn-sec', '🆕 Empezar un circuito en blanco', function () {
+      abrirSim(function () { var U = window.TLSIMUI; U.confirmarCambio(function () { U.nuevo(); }); });
+    });
+    bBlanco.style.marginTop = '10px'; cont.appendChild(bBlanco);
+
+    var det = el('details', 'plegable'); det.style.marginTop = '14px';
+    det.appendChild(el('summary', '', '📚 Circuitos de ejemplo (' + EJ.length + ')'));
+    var lista = el('div'); lista.style.cssText = 'display:grid;gap:8px;margin-top:10px';
+    EJ.forEach(function (e) {
+      var b = boton('btn btn-sec', '', function () {
+        abrirSim(function () { var U = window.TLSIMUI; U.confirmarCambio(function () { U.ejemplo(e[0]); }); });
+      });
+      b.style.cssText = 'text-align:left;display:flex;justify-content:space-between;gap:8px;align-items:center';
+      var n = el('span', '', e[1]), nv = el('small', '', e[2]); nv.style.opacity = '.7'; nv.style.whiteSpace = 'nowrap';
+      b.appendChild(n); b.appendChild(nv); lista.appendChild(b);
+    });
+    det.appendChild(lista); cont.appendChild(det);
+
+    function refrescar() {
+      var u = ultimo(), g = nGuardados(), t = [];
+      if (u) t.push('Último circuito: ' + u.nombre + ' (' + u.n + ' piezas)');
+      if (g) t.push(g + (g === 1 ? ' circuito guardado' : ' circuitos guardados'));
+      resumen.textContent = t.join(' · ');
+      resumen.hidden = !t.length;
+      bAbrir.textContent = u ? '⚡ Seguir con mi circuito' : '⚡ Abrir simulador';
+    }
+    H.refrescarSim = refrescar; refrescar();
+  });
 })();
 
 /*V9-END*/
