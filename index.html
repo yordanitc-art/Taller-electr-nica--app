@@ -1063,7 +1063,7 @@
 <main class="container vista" id="vista-herr" hidden>
   <section class="panel">
     <h2>🧰 Herramientas del taller</h2>
-    <p class="ayuda">Calculadoras de banco, guía para desguazar con seguridad y tu libreta de mediciones. Todo funciona sin internet.</p>
+    <p class="ayuda">Calculadoras de banco, guía para desguazar con seguridad, tu libreta de mediciones, el simulador de circuitos y todo sobre baterías. Funciona sin internet.</p>
     <div class="chips" id="chipsHerr"></div>
   </section>
   <div id="herrCuerpo"></div>
@@ -1531,6 +1531,7 @@
   var CLAVE_MED = 'inventario_mediciones_v1';
   var CLAVE_PERF = 'inventario_perfiles_v1';
   var CLAVE_SIMG = 'inventario_sim_guardados_v1', CLAVE_SIMA = 'inventario_sim_v1';
+  var CLAVE_CEL = 'inventario_celdas_v1';      // v12: celdas rescatadas (sección Baterías)
   /* Simulador: circuitos guardados y circuito en curso. Aquí solo se valida la forma;
      el propio simulador vuelve a sanear cada circuito cuando lo abre. */
   function limpiarSimG(x) {
@@ -1549,7 +1550,7 @@
 
   function hayDatosGuardados() {
     return !!(equipos.length || piezas.length || leerRepsLS().length || Object.keys(leerObj(CLAVE_CU)).length ||
-      Object.keys(leerObj(CLAVE_CF)).length || (leerArr(CLAVE_MED) || []).length || Object.keys(leerObj(CLAVE_PERF)).length || (leerArr(CLAVE_SIMG) || []).length);
+      Object.keys(leerObj(CLAVE_CF)).length || (leerArr(CLAVE_MED) || []).length || Object.keys(leerObj(CLAVE_PERF)).length || (leerArr(CLAVE_SIMG) || []).length || (leerArr(CLAVE_CEL) || []).length);
   }
   /* Arma el paquete completo del respaldo (fotos incluidas) */
   function construirPaquete() {
@@ -1569,7 +1570,8 @@
         equipos: eqs, piezas: piezas, reparaciones: repsLS,
         circuitos: circ, marcas: marcas, fotosCatalogo: fcat,
         mediciones: meds, perfiles: perf,
-        simulador: { guardados: simG, actual: simA }
+        simulador: { guardados: simG, actual: simA },
+        celdas: leerArr(CLAVE_CEL) || []
       };
     });
   }
@@ -1676,14 +1678,15 @@
     lector.onload = function () {
       var datos;
       try { datos = JSON.parse(lector.result); } catch (e) { aviso('El archivo no es un JSON válido'); return; }
-      var listaEq, listaPz = [], listaRp = [], listaMd = [], simImp = null, extra = { circuitos: {}, marcas: {}, fotosCatalogo: {}, perfiles: {} };
+      var listaEq, listaPz = [], listaRp = [], listaMd = [], simImp = null, listaCel = [], extra = { circuitos: {}, marcas: {}, fotosCatalogo: {}, perfiles: {} };
       if (Array.isArray(datos)) { listaEq = datos; }
-      else if (datos && typeof datos === 'object' && (Array.isArray(datos.equipos) || Array.isArray(datos.piezas) || Array.isArray(datos.reparaciones) || Array.isArray(datos.mediciones) || datos.circuitos || datos.perfiles || datos.simulador)) {
+      else if (datos && typeof datos === 'object' && (Array.isArray(datos.equipos) || Array.isArray(datos.piezas) || Array.isArray(datos.reparaciones) || Array.isArray(datos.mediciones) || datos.circuitos || datos.perfiles || datos.simulador || Array.isArray(datos.celdas))) {
         listaEq = Array.isArray(datos.equipos) ? datos.equipos : [];
         listaPz = Array.isArray(datos.piezas) ? datos.piezas : [];
         listaRp = Array.isArray(datos.reparaciones) ? datos.reparaciones : [];
         listaMd = Array.isArray(datos.mediciones) ? datos.mediciones : [];
         if (datos.simulador && typeof datos.simulador === 'object') { simImp = datos.simulador; }
+        if (Array.isArray(datos.celdas)) listaCel = datos.celdas.slice(0, 500);
         ['circuitos', 'marcas', 'fotosCatalogo', 'perfiles'].forEach(function (k) {
           if (datos[k] && typeof datos[k] === 'object' && !Array.isArray(datos[k])) extra[k] = datos[k];
         });
@@ -1734,12 +1737,16 @@
         idsSim[g.id] = 1; nomSim[g.nombre] = 1; nuevosSim.push(g);
       });
       var simActual = (simImp && !localStorage.getItem(CLAVE_SIMA)) ? limpiarSimG(simImp.actual) : null;
+      var celAct = leerArr(CLAVE_CEL) || [], idsCel = {}, nuevasCel = [], limCel = window.TLBAT && window.TLBAT.limpiar;
+      celAct.forEach(function (c) { if (c && c.id) idsCel[c.id] = 1; });
+      if (limCel) listaCel.forEach(function (x) { var c = limCel(x); if (c && !idsCel[c.id]) { idsCel[c.id] = 1; nuevasCel.push(c); } });
 
-      if (!nuevos.length && !nuevasP.length && !nuevasR.length && !nCirc && !nFc && !nMar && !nuevasM.length && !nPf && !nuevosSim.length && !simActual) { aviso('No hay datos nuevos para importar'); return; }
+      if (!nuevos.length && !nuevasP.length && !nuevasR.length && !nCirc && !nFc && !nMar && !nuevasM.length && !nPf && !nuevosSim.length && !simActual && !nuevasCel.length) { aviso('No hay datos nuevos para importar'); return; }
       var partes = [nuevos.length + ' equipos', nuevasP.length + ' piezas', nuevasR.length + ' reparaciones'];
       if (nuevasM.length) partes.push(nuevasM.length + ' mediciones');
       if (nPf) partes.push(nPf + ' perfiles de equipo');
       if (nuevosSim.length) partes.push(nuevosSim.length + ' circuitos del simulador');
+      if (nuevasCel.length) partes.push(nuevasCel.length + ' celdas rescatadas');
       if (nCirc) partes.push(nCirc + ' circuitos propios');
       if (nFc) partes.push(nFc + ' fotos del catálogo');
       if (!confirm('Se agregarán ' + partes.join(', ') + ' (solo lo que aún no tienes). ¿Continuar?')) return;
@@ -1751,6 +1758,7 @@
       if (nuevosSim.length) escribir(CLAVE_SIMG, nuevosSim.concat(simAct).slice(0, 40));
       if (simActual) { var o = { doc: simActual.doc, nombre: simActual.nombre }; if (simActual.tdiv) o.tdiv = simActual.tdiv; escribir(CLAVE_SIMA, o); }
       if (window.TLH && window.TLH.refrescarSim) window.TLH.refrescarSim();
+      if (nuevasCel.length) { escribir(CLAVE_CEL, nuevasCel.concat(celAct)); if (window.TLH && window.TLH.recargarCeldas) window.TLH.recargarCeldas(); }
       var rPf = fusionar(CLAVE_PERF, extra.perfiles, function (k, v) { return v && typeof v === 'object'; });
       var r1 = fusionar(CLAVE_CU, extra.circuitos, function (k) { return k.indexOf('u_') === 0 && extra.circuitos[k] && typeof extra.circuitos[k] === 'object'; });
       var r2 = fusionar(CLAVE_CM, extra.marcas, function (k, v) { return v && typeof v === 'object'; });
@@ -2065,6 +2073,8 @@
     if (nMed || nPerf) linea(cuerpo, 'Mediciones y perfiles', nMed + ' · ' + nPerf);
     var nSim = (leerArr(CLAVE_SIMG) || []).length;
     if (nSim) linea(cuerpo, 'Circuitos del simulador', String(nSim));
+    var nCel = (leerArr(CLAVE_CEL) || []).length;
+    if (nCel) linea(cuerpo, 'Celdas rescatadas', String(nCel));
 
     var ult = parseInt(localStorage.getItem(CLAVE_RESP), 10);
     var hayDatos = equipos.length || piezas.length || reps.length || circ;
@@ -2212,6 +2222,37 @@
       if (!guardarP(copia)) return 0;
       piezas = copia; renderPiezas();
       return nuevas.length;
+    },
+    /* Pide piezas para «me falta» (desde el simulador): sube el mínimo de una pieza que ya existe o crea una nueva con 0 unidades. */
+    pedirPiezas: function (lista, origen) {
+      var copia = piezas.slice(), nuevas = 0, subidas = 0;
+      (Array.isArray(lista) ? lista : []).forEach(function (it) {
+        if (!it || !it.nombre) return;
+        var falta = parseInt(it.falta, 10); if (!isFinite(falta) || falta < 1) falta = 1; if (falta > 999999) falta = 999999;
+        var i = -1, k;
+        if (it.destino) { for (k = 0; k < copia.length; k++) { if (copia[k].id === it.destino) { i = k; break; } } }
+        if (i < 0) { var nn = norm(String(it.nombre)); for (k = 0; k < copia.length; k++) { if (copia[k].cantidad === 0 && norm(copia[k].nombre) === nn) { i = k; break; } } }
+        if (i >= 0) {
+          var q = Object.assign({}, copia[i]), meta = Math.min(999999, q.cantidad + falta);
+          if (q.minimo === null || q.minimo === undefined || q.minimo < meta) q.minimo = meta;
+          copia[i] = q; subidas++;
+        } else {
+          var nueva = limpiarPieza({ nombre: it.nombre, valor: it.valor || '', categoria: it.categoria, cantidad: 0, minimo: falta, origen: 'Simulador' + (origen ? ': ' + origen : ''), nota: 'Pedida desde el simulador', estado: 'Sin probar' });
+          if (nueva) { copia.unshift(nueva); nuevas++; }
+        }
+      });
+      if (!nuevas && !subidas) return { nuevas: 0, subidas: 0 };
+      if (!guardarP(copia)) return { nuevas: 0, subidas: 0, error: true };
+      piezas = copia; renderPiezas();
+      if (!$('panelCompras').hidden) pintarCompras();
+      return { nuevas: nuevas, subidas: subidas };
+    },
+    /* Abre la lista de compras (Inventario → Piezas) */
+    verCompras: function () {
+      verSeccion('pz'); window.irA('inv');
+      var bc = $('btnCompras'), pc = $('panelCompras');
+      if (bc && pc && pc.hidden) bc.click();
+      if (pc && pc.scrollIntoView) pc.scrollIntoView({ block: 'start' });
     },
     nuevaPieza: function (d) {
       verSeccion('pz'); window.irA('inv');
@@ -7455,6 +7496,62 @@
     });
   }
 
+  /* ---------- «⚡ Simular esto»: arma en el simulador el circuito con los valores calculados ----------
+     Cada función recibe los números del formulario y devuelve { ej: ejemplo base, ov: valores por pieza, opc: nombre/consejo/tdiv }
+     o null si todavía faltan datos. Los rangos realistas los aplica el simulador. */
+  var POTS = [0.125, 0.25, 0.5, 1, 2, 5, 10, 25, 100];
+  function potArriba(w) { for (var i = 0; i < POTS.length; i++) if (POTS[i] >= w - 1e-12) return POTS[i]; return 100; }
+  /* El simulador tiene LED rojo (1,85 V), amarillo (2,0), verde (2,1), azul (3,0) y blanco (3,1): se elige por la Vf escrita (≈ 2 V se toma como rojo, como dice la ayuda del campo) */
+  function colorLed(vf) { return vf <= 2.05 ? ['rojo', 1.85] : vf <= 2.5 ? ['verde', 2.1] : vf <= 3.05 ? ['azul', 3.0] : ['blanco', 3.1]; }
+  var SIMULAR = {
+    led: function (v) {
+      var n = hay(v.n) && v.n >= 1 ? Math.round(v.n) : 1;
+      if (n !== 1 || !hay(v.Vs) || !hay(v.Vf) || !hay(v.If) || v.If <= 0 || v.Vs - v.Vf <= 0) return null;
+      var caida = v.Vs - v.Vf, R = e24Arriba(caida / (v.If / 1000)), I = caida / R, c = colorLed(v.Vf);
+      return { ej: 'led', ov: { B1: { v: v.Vs }, R1: { ohm: R, pot: potArriba(caida * I * 2) }, D1: { color: c[0], imax: Math.max(0.02, Math.min(0.1, I * 1.5)) } },
+        opc: { nombre: 'LED con R de ' + fmt(R, 'Ω'), hint: 'Corriente esperada ≈ ' + fmt(I, 'A') + '. Usé el LED ' + c[0] + ' del simulador (Vf ≈ ' + redondear(c[1]) + ' V).' } };
+    },
+    div: function (v) {
+      if (!hay(v.Vin) || v.Vin <= 0) return null;
+      var r1 = v.R1, r2 = v.R2;
+      if (hay(v.Vo) && hay(r2) && !hay(r1) && v.Vo > 0 && v.Vo < v.Vin) r1 = e24Cerca(r2 * (v.Vin / v.Vo - 1));
+      else if (hay(v.Vo) && hay(r1) && !hay(r2) && v.Vo > 0 && v.Vo < v.Vin) r2 = e24Cerca(r1 * v.Vo / (v.Vin - v.Vo));
+      if (!(r1 > 0) || !(r2 > 0)) return null;
+      var I = v.Vin / (r1 + r2), vo = v.Vin * r2 / (r1 + r2);
+      return { ej: 'divisor', ov: { B1: { v: v.Vin }, R1: { ohm: r1, pot: potArriba(I * I * r1 * 2) }, R2: { ohm: r2, pot: potArriba(I * I * r2 * 2) } },
+        opc: { nombre: 'Divisor ' + fmt(r1, 'Ω') + ' / ' + fmt(r2, 'Ω'), hint: 'El voltímetro debe marcar ≈ ' + fmt(vo, 'V') + '.' } };
+    },
+    rc: function (v) {
+      if (!hay(v.R) || !hay(v.C) || v.R <= 0 || v.C <= 0) return null;
+      var t = v.R * v.C, fs = 1 / (10 * t);
+      return { ej: 'filtrorc', ov: { R1: { ohm: v.R }, C1: { f: v.C }, V1: { f: fs } }, opc: { tdiv: 2 * t, nombre: 'Filtro RC ' + fmt(v.R, 'Ω') + ' · ' + fmt(v.C, 'F'),
+        hint: 'τ = ' + fmt(t, 's') + ' · corte ≈ ' + fmt(1 / (2 * Math.PI * t), 'Hz') + '. CH1 = entrada, CH2 = salida.' } };
+    },
+    n555a: function (v) {
+      if (!hay(v.R1) || !hay(v.R2) || !hay(v.C) || v.R1 <= 0 || v.R2 <= 0 || v.C <= 0) return null;
+      var f = 1.44 / ((v.R1 + 2 * v.R2) * v.C);
+      return { ej: 'ne555', ov: { R1: { ohm: v.R1 }, R2: { ohm: v.R2 }, C1: { f: v.C, polar: v.C >= 1e-6 } }, opc: { tdiv: 0.15 / f, nombre: '555: ' + fmt(f, 'Hz'),
+        hint: 'Frecuencia calculada ≈ ' + fmt(f, 'Hz') + '. Compárala con la que mide el osciloscopio (CH1).' } };
+    },
+    rizado: function (v) {
+      if (!hay(v.I) || !hay(v.dV) || !hay(v.f) || v.I <= 0 || v.dV <= 0 || v.f <= 0) return null;
+      var C = v.I / (2 * v.f * v.dV), R = (15.6 - v.dV / 2) / v.I;
+      if (!(R > 0)) return null;
+      return { ej: 'puente', ov: { V1: { f: v.f }, C1: { f: C, vmax: 25, v0: R * v.I }, R1: { ohm: R, pot: potArriba(v.I * v.I * R * 1.5) } }, opc: { tdiv: 0.3 / v.f, nombre: 'Fuente con ' + redondear(C * 1e6) + ' µF',
+        hint: 'Fuente de 12 V alterna (17 V de pico) con carga de ' + fmt(v.I, 'A') + ': el rizado de CH1 debe ser ≈ ' + fmt(v.dV, 'V') + '. El capacitor arranca ya cargado para no ver el pico de encendido.' } };
+    },
+    trafo: function (v) {
+      if (!hay(v.Vp) || !hay(v.Vs) || !hay(v.Is) || v.Vp <= 0 || v.Vs <= 0 || v.Is <= 0) return null;
+      return { ej: 'trafo', ov: { V1: { amp: v.Vp * Math.SQRT2 }, TR1: { relacion: v.Vp / v.Vs }, R1: { ohm: v.Vs / v.Is, pot: potArriba(v.Vs * v.Is * 1.5) } }, opc: { nombre: 'Transformador ' + redondear(v.Vp) + ' → ' + redondear(v.Vs) + ' V',
+        hint: 'Secundario esperado ≈ ' + fmt(v.Vs, 'V') + ' eficaces; el simulador incluye la resistencia de los devanados, por eso puede salir un poco menos.' } };
+    }
+  };
+  function abrirEnSimulador(o) {
+    if (!o) return;
+    if (window.TLSIMDESDE) window.TLSIMDESDE(o.ej, o.ov, o.opc);
+    else aviso('El simulador no está disponible en esta versión.');
+  }
+
   /* ---------- Armado de la interfaz ---------- */
   var abiertos = {};
   function mkCalc(def, cont) {
@@ -7477,11 +7574,14 @@
       });
       body.appendChild(grid);
       var res = el('div', 'calc-res'); body.appendChild(res);
+      var sim = SIMULAR[def.id] || null, simOut = null, bSim = null;
+      if (sim) { bSim = boton('btn btn-sec', '⚡ Simular esto', function () { abrirEnSimulador(simOut); }); bSim.hidden = true; bSim.style.marginTop = '10px'; body.appendChild(bSim); }
       function calc() {
         var v = {}, t = {};
         def.campos.forEach(function (c) { t[c.i] = inputs[c.i].value; v[c.i] = num(inputs[c.i].value); });
         var L;
         try { L = def.f(v, t); } catch (e) { L = [['!', 'Revisa los valores.']]; }
+        if (sim) { try { simOut = sim(v); } catch (e2) { simOut = null; } bSim.hidden = !simOut; }
         res.textContent = '';
         L.forEach(function (x) {
           if (x[0] === '!') { res.appendChild(el('div', 'linea mal', x[1])); return; }
@@ -8685,10 +8785,14 @@
     cargarSim(function () { window.TLSIMUI.abrir(); if (despues) setTimeout(despues, 30); });
   }
   window.TLSIMABRIR = abrirSim;
+  /* Desde las calculadoras: abre un ejemplo con los valores calculados (ov = valores por pieza, opc = nombre/consejo/tdiv) */
+  window.TLSIMDESDE = function (id, ov, opc) {
+    abrirSim(function () { var U = window.TLSIMUI; U.confirmarCambio(function () { U.ejemplo(id, false, Object.assign({}, opc || {}, { ov: ov })); }); });
+  };
 
   H.registrar('sim', '⚡ Simulador', function (cont) {
     cont.appendChild(el('p', 'ayuda', 'Arma circuitos con resistencias, capacitores, diodos, transistores, op-amps, 555, transformadores y más. Toca una pieza para cambiar su valor dentro de rangos reales y mira voltajes, corrientes y formas de onda con el osciloscopio, sin quemar nada.'));
-    cont.appendChild(el('p', 'ayuda', 'Los modelos son genéricos y aproximados: sirven para entender y comparar cómo se comporta un circuito, no reemplazan el multímetro ni el datasheet de una pieza concreta. Todavía no incluye microcontroladores.'));
+    cont.appendChild(el('p', 'ayuda', 'Los modelos son genéricos y aproximados: sirven para entender y comparar cómo se comporta un circuito, no reemplazan el multímetro ni el datasheet de una pieza concreta. Todavía no incluye microcontroladores. Desde el menú del simulador puedes comparar las piezas de un circuito con tu inventario, y las calculadoras de LED, divisor, filtro RC, 555, rizado y transformador tienen un botón «⚡ Simular esto».'));
 
     var resumen = el('p', 'ayuda'); resumen.style.fontWeight = '600';
     var bAbrir = boton('btn btn-primary', '⚡ Abrir simulador', function () { abrirSim(); });
@@ -8723,6 +8827,417 @@
     }
     H.refrescarSim = refrescar; refrescar();
   });
+})();
+
+/* =====================================================================
+   v12 · 🔋 BATERÍAS
+   Banco (cuántas baterías necesito), mis celdas rescatadas, tipos, formatos,
+   celdas conocidas, de qué equipo viene cada paquete, guía de BMS y recuperación.
+   Los datos de celdas concretas vienen de hojas de datos de fabricantes
+   (valores del fabricante: una celda usada rinde menos).
+   ===================================================================== */
+(function () {
+  'use strict';
+  var TL = window.TL, el = TL.el, norm = TL.norm, txt = TL.txt, crearId = TL.crearId, aviso = TL.aviso, boton = TL.boton, H = window.TLH;
+  var CLAVE = 'inventario_celdas_v1';
+
+  function num(s) { return H.calcNum(s); }
+  function fmt(x, u) { return H.calcFmt(x, u); }
+  function d1(x) { return String(Math.round(x * 10) / 10).replace('.', ','); }
+  function d2(x) { return String(Math.round(x * 100) / 100).replace('.', ','); }
+  function miles(x) { return String(Math.round(x)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+
+  /* ---------- estilos (pequeños, se inyectan una vez) ---------- */
+  (function () {
+    if (document.getElementById('bt-css')) return;
+    var s = document.createElement('style'); s.id = 'bt-css';
+    s.textContent =
+      '.bt-f{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--border);font-size:.92rem}.bt-f:last-child{border-bottom:0}' +
+      '.bt-f span{color:var(--muted)}.bt-f strong{text-align:right}' +
+      '.bt-card{border:1px solid var(--border);border-radius:12px;background:var(--card-2);padding:12px 14px;margin-top:12px}.bt-card h4{margin:0 0 6px;font-size:1.02rem}.bt-card p{margin:8px 0 0;font-size:.92rem}' +
+      '.bt-ul{margin:6px 0 12px;padding-left:20px;font-size:.94rem}.bt-ul li{margin:6px 0}' +
+      '.bt-h{margin:14px 0 4px;font-size:.78rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}' +
+      '.bt-sin{background:rgba(160,150,190,.16);color:var(--muted)}.bt-ejem{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}' +
+      '.bt-sum{margin:10px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:.92rem}';
+    document.head.appendChild(s);
+  })();
+
+  /* ---------- ayudas de interfaz ---------- */
+  function acc(titulo, montar, abierto) {
+    var d = el('details', 'calc-item'); d.appendChild(el('summary', '', titulo));
+    var b = el('div', 'calc-body'); d.appendChild(b);
+    var hecho = false;
+    function armar() { if (hecho) return; hecho = true; montar(b); }
+    d.addEventListener('toggle', function () { if (d.open) armar(); });
+    if (abierto) { d.open = true; armar(); }
+    return d;
+  }
+  function fila(c, a, b) { var r = el('div', 'bt-f'); r.appendChild(el('span', '', a)); r.appendChild(el('strong', '', b)); c.appendChild(r); }
+  function lista(c, items) { var ul = el('ul', 'bt-ul'); items.forEach(function (t) { ul.appendChild(el('li', '', t)); }); c.appendChild(ul); }
+  function sub(c, t) { c.appendChild(el('div', 'bt-h', t)); }
+  function campo(grid, id, etiqueta, valor, ph) {
+    var f = el('div', 'field'), l = el('label', '', etiqueta); l.setAttribute('for', id); f.appendChild(l);
+    var i = el('input'); i.type = 'text'; i.id = id; i.inputMode = 'decimal'; i.autocomplete = 'off'; i.value = valor == null ? '' : valor; i.placeholder = ph || ''; f.appendChild(i); grid.appendChild(f);
+    return { f: f, i: i, l: l };
+  }
+
+  /* =====================================================================
+     DATOS DE REFERENCIA
+     ===================================================================== */
+  var TIPOS = [
+    { n: '🔋 Li-ion (celdas 18650, 21700…)', f: [['Voltaje nominal', '3,6–3,7 V por celda'], ['Carga completa', '4,20 V (no pasar de 4,25 V)'], ['Descarga mínima', '2,5 V según hojas de datos; para uso diario conviene parar en ~3,0 V']],
+      d: 'Laptops, power banks, herramientas inalámbricas, bicis y scooters eléctricos, linternas.',
+      c: 'CC/CV: corriente constante (≈ 0,2–0,5C) hasta 4,20 V y luego voltaje constante hasta que la corriente baje a ~0,05C.',
+      x: 'No mezcles en un mismo paquete celdas de distinto modelo, edad o estado. Si una celda se calienta al cargar, suspende la carga.' },
+    { n: '🔋 LiPo / Li-polímero (bolsa «pouch»)', f: [['Voltaje nominal', '3,7 V por celda'], ['Carga completa', '4,20 V'], ['Descarga mínima', '~3,0 V']],
+      d: 'Teléfonos, tablets, drones, juguetes RC, auriculares, relojes.',
+      c: 'Igual que el Li-ion: CC/CV hasta 4,20 V.',
+      x: 'Si la bolsa se hincha, deja de usarla. No la aprietes, dobles ni perfores: no hay carcasa rígida que la proteja.' },
+    { n: '🔋 LiFePO4 (litio-hierro-fosfato)', f: [['Voltaje nominal', '3,2 V por celda (4S = 12,8 V)'], ['Carga completa', '3,65 V (3,6 V típico)'], ['Descarga mínima', '~2,5 V (algunas hojas permiten 2,0 V)']],
+      d: 'Bancos solares, inversores, baterías «de litio» de 12 V, scooters y bicis, UPS modernas.',
+      c: 'CC/CV hasta 3,65 V por celda. No sirve un cargador de Li-ion de 4,2 V por celda.',
+      x: 'Aguanta más ciclos y es más estable al calor que el Li-ion, pero necesita su propio BMS y su propio cargador.' },
+    { n: '🔋 NiMH (níquel-metal hidruro)', f: [['Voltaje nominal', '1,2 V por celda'], ['Carga completa', '~1,4–1,5 V (el cargador detecta la caída de voltaje «−ΔV»)'], ['Descarga mínima', '1,0 V']],
+      d: 'Pilas AA/AAA recargables, teléfonos inalámbricos, juguetes RC, herramientas viejas, luces solares de jardín.',
+      c: '0,1C durante ~14 h (lenta) o 0,5–1C con un cargador con detección −ΔV.',
+      x: 'Se autodescargan bastante rápido (las «LSD» o «precargadas» retienen más).' },
+    { n: '🔋 NiCd (níquel-cadmio)', f: [['Voltaje nominal', '1,2 V por celda'], ['Carga completa', '~1,4–1,5 V'], ['Descarga mínima', '1,0 V']],
+      d: 'Herramientas viejas, luces de emergencia, teléfonos antiguos, afeitadoras.',
+      c: 'Como el NiMH: cargador con detección −ΔV o carga lenta.',
+      x: 'Contienen cadmio (tóxico): llévalas a reciclaje, no a la basura común.' },
+    { n: '🔋 Plomo-ácido sellado (SLA / AGM / gel)', f: [['Por celda', '2 V (un bloque de 12 V = 6 celdas)'], ['Reposo cargada (12 V)', '≈ 12,6–12,8 V'], ['Flotación / absorción (12 V)', '13,5–13,8 V / 14,4–14,8 V'], ['Descarga mínima (12 V)', '~10,5 V bajo carga; para durar, no bajar del ~50 % (≈ 12,0 V en reposo)']],
+      d: 'UPS, alarmas, inversores, scooters, autos, luces de emergencia.',
+      c: 'En 3 etapas (corriente constante → absorción → flotación), con 0,1–0,3C.',
+      x: 'Pesadas. Si pasan mucho tiempo descargadas se sulfatan y pierden capacidad.' },
+    { n: '🔋 Pilas no recargables (alcalinas, botón de litio)', f: [['Alcalina / zinc-carbono', '1,5 V (vacía hacia 0,8–1,0 V)'], ['Botón de litio CR2032', '3 V, ≈ 220–240 mAh']],
+      d: 'Controles, relojes, placas base (CR2032), juguetes, linternas.',
+      c: 'No se cargan.',
+      x: 'No las cargues: pueden fugar o romperse. Una CR2032 por debajo de ~2,5 V ya suele fallar en una placa.' }
+  ];
+
+  var FORMATOS = [
+    ['18650', '18 × 65 mm · Li-ion 3,6–3,7 V', '1 500–3 600 mAh', 'Las mejores llegan a unos 3 500–3 600 mAh según su hoja de datos. Una «18650 de 5 000 mAh» es falsa.'],
+    ['21700', '21 × 70 mm · Li-ion 3,6–3,7 V', '3 000–5 000 mAh', 'Más grande que la 18650: no caben en los mismos portapilas.'],
+    ['26650', '26 × 65 mm', 'Li-ion 4 000–5 500 mAh · LiFePO4 2 500–3 600 mAh', 'Mira el voltaje impreso: el Li-ion es 3,7 V y el LiFePO4 es 3,2 V.'],
+    ['32700', '32 × 70 mm · LiFePO4 3,2 V', '≈ 5 000–7 000 mAh', 'Típica en bancos solares y paquetes de LiFePO4.'],
+    ['14500', '14 × 50 mm (tamaño AA) · Li-ion 3,7 V', '≈ 600–1 000 mAh', '¡No sustituye a una pila AA de 1,5 V! Con 3,7 V puede dañar el equipo.'],
+    ['10440', '10 × 44 mm (tamaño AAA) · Li-ion 3,7 V', '≈ 250–350 mAh', 'Igual: no sustituye a una AAA de 1,5 V.'],
+    ['16340 / RCR123A', '16 × 34 mm · Li-ion 3,7 V', '≈ 500–800 mAh', 'No confundir con la CR123A (3 V, no recargable).'],
+    ['Bolsa (pouch)', 'Plana y flexible · 3,7 V', 'Teléfonos ≈ 1 500–6 000 mAh', 'Si está hinchada, no la uses.'],
+    ['Prismática LiFePO4', 'Caja rígida · 3,2 V', '≈ 20–300 Ah', 'Celdas grandes para bancos solares y de almacenamiento.']
+  ];
+
+  /* Valores de hojas de datos de los fabricantes (o del distribuidor que las reproduce). */
+  var CONOCIDAS = [
+    ['Samsung INR18650-30Q', '18650', '3 000 mAh', '15 A', ''],
+    ['Samsung INR18650-35E', '18650', 'mín. 3 350 mAh a 0,2C', '8 A', 'Se vende como «3 500 mAh»: la hoja garantiza 3 350.'],
+    ['LG INR18650-MJ1', '18650', '3 500 mAh (mín. 3 350)', '10 A', 'La hoja no aclara si es continua.'],
+    ['Panasonic NCR18650B', '18650', '≈ 3 350 mAh típica (mín. 3 250)', 'no fijada en las hojas consultadas', 'Se vende como «3 400 mAh». Celda de capacidad: úsala a baja corriente.'],
+    ['Sony/Murata US18650VTC6', '18650', '≈ 3 120 mAh típica (mín. 3 000)', '15 A (30 A con corte por temperatura)', ''],
+    ['Samsung INR21700-50E', '21700', '≈ 4 900 mAh a 0,2C', '9,8 A', 'Se vende como «5 000 mAh».'],
+    ['Molicel INR21700-P42A', '21700', '≈ 4 200 mAh típica (mín. 4 000)', '45 A', 'La capacidad mínima se mide a 0,84 A.']
+  ];
+
+  var EQUIPOS = [
+    ['💻 Laptop', 'Casi siempre 18650 en serie-paralelo: 7,4 V (2S), 10,8–11,1 V (3S) o 14,4–14,8 V (4S); paquetes de 3 a 12 celdas. La etiqueta da V, Wh y mAh: Wh ÷ V = Ah.'],
+    ['🔌 Power bank', 'Celdas de 3,7 V en paralelo (1S) y un convertidor a 5 V. Los «10 000 mAh» están medidos a 3,7 V (≈ 37 Wh): a 5 V entregan ≈ 6 000–6 500 mAh.'],
+    ['🔧 Herramienta inalámbrica', '12 V «máx.» = 3S (10,8 V nominal); 18 V = 5S (18–18,5 V nominal, 21 V llena); 36 V = 10S. Celdas 18650 de alta corriente.'],
+    ['🚲 Bici o scooter eléctrico', '24 V = 7S · 36 V = 10S (42 V llena) · 48 V = 13S (54,6 V llena) · 52 V = 14S. Hay también versiones LiFePO4.'],
+    ['🧹 Aspiradora inalámbrica', 'Suele ser 6S–7S (≈ 22–26 V) con celdas 18650.'],
+    ['⚡ UPS pequeña / alarma', 'Plomo-ácido sellado de 12 V (7–9 Ah). En UPS mayores, varias de 12 V en serie (24 V, 48 V).'],
+    ['📱 Teléfono o tablet', 'Una sola celda de bolsa de 3,7 V (1S).'],
+    ['🎮 Juguetes y mandos RC', 'NiMH o NiCd de 4 a 8 celdas (4,8–9,6 V) o LiPo 2S–3S.'],
+    ['🖥️ Placa madre y relojes', 'Botón de litio CR2032 de 3 V (no recargable).']
+  ];
+
+  /* =====================================================================
+     BANCO: cuántas baterías necesito
+     ===================================================================== */
+  var TB = {
+    liion:   { n: 'Li-ion (18650, 21700, de laptop…)', v: 3.7, vs: 3.6, vmax: 4.2, vmin: 3.0, ah: 2.5, u: 'celda', bms: 'Li-ion', alt: [2, 3, 3.5, 5] },
+    lifepo4: { n: 'LiFePO4 (3,2 V por celda)', v: 3.2, vs: 3.2, vmax: 3.65, vmin: 2.5, ah: 6, u: 'celda', bms: 'LiFePO4', alt: [3, 6, 20, 50] },
+    nimh:    { n: 'NiMH / NiCd (1,2 V por celda)', v: 1.2, vs: 1.2, vmax: 1.45, vmin: 1.0, ah: 2, u: 'celda', bms: '', alt: [1, 2, 2.5, 8] },
+    pb12:    { n: 'Plomo-ácido 12 V (bloque sellado)', v: 12, vs: 12, vmax: 14.4, vmin: 10.5, ah: 7, u: 'batería', bms: '', alt: [7, 12, 26, 55, 100] },
+    pb6:     { n: 'Plomo-ácido 6 V (bloque sellado)', v: 6, vs: 6, vmax: 7.2, vmin: 5.25, ah: 4.5, u: 'batería', bms: '', alt: [4.5, 10, 12, 225] }
+  };
+  var BMS_A = [10, 15, 20, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300];
+  function bmsArriba(a) { for (var i = 0; i < BMS_A.length; i++) if (BMS_A[i] >= a - 1e-9) return BMS_A[i]; return Math.ceil(a / 50) * 50; }
+
+  /* o = { tipo, V (voltaje del banco), Ah (capacidad), I (corriente, opcional), ahC (capacidad de cada celda), iC (corriente de cada celda, opcional), S (forzar en serie, opcional) } */
+  function banco(o) {
+    var t = TB[o.tipo];
+    if (!t) return [['!', 'Elige el tipo de batería.']];
+    if (!(o.V > 0) || !(o.Ah > 0) || !(o.ahC > 0)) return [['!', 'Llena el voltaje, la capacidad que quieres y la capacidad de cada ' + t.u + '.']];
+    var S = o.S >= 1 ? Math.round(o.S) : Math.max(1, Math.round(o.V / t.vs));
+    var pAh = Math.ceil(o.Ah / o.ahC - 1e-9);
+    var pI = (o.I > 0 && o.iC > 0) ? Math.ceil(o.I / o.iC - 1e-9) : 0;
+    var P = Math.max(pAh, pI, 1);
+    if (S > 200 || P > 3000 || S * P > 20000) return [['!', 'Los números son demasiado grandes: revisa las unidades (Ah, no mAh).']];
+    var cel = t.u === 'celda', total = S * P, cap = P * o.ahC, vn = S * t.v, wh = vn * cap, out = [];
+    out.push(['Configuración', cel ? S + 'S' + P + 'P' : S + ' en serie × ' + P + ' en paralelo']);
+    out.push(['Total de ' + (cel ? 'celdas' : 'baterías'), String(total)]);
+    out.push(['Voltaje nominal', fmt(vn, 'V')]);
+    out.push(['Cargado del todo', fmt(S * t.vmax, 'V')]);
+    out.push(['Descargado (mínimo)', fmt(S * t.vmin, 'V')]);
+    out.push(['Capacidad', fmt(cap, 'Ah')]);
+    out.push(['Energía', fmt(wh, 'Wh')]);
+    if (o.iC > 0) out.push(['Corriente continua posible', fmt(P * o.iC, 'A')]);
+    if (pI > pAh) out.push(['·', 'Aquí manda la corriente: por capacidad bastarían ' + pAh + ' en paralelo, pero para ' + fmt(o.I, 'A') + ' hacen falta ' + pI + '.']);
+    else if (pI > 0) out.push(['·', 'Aquí manda la capacidad (' + pAh + ' en paralelo); la corriente de ' + fmt(o.I, 'A') + ' queda cubierta.']);
+    if (o.S >= 1 && Math.abs(S * t.vs - o.V) > t.vs * 1.5) out.push(['·', 'Forzaste ' + S + ' en serie: el banco queda en ' + fmt(vn, 'V') + ' nominales (pediste ' + fmt(o.V, 'V') + ').']);
+
+    if (t.bms) {
+      if (o.I > 0) out.push(['BMS recomendado', S + 'S ' + t.bms + ', ≥ ' + bmsArriba(o.I * 1.25) + ' A']);
+      else out.push(['·', 'Escribe la corriente que va a pedir el banco y te recomiendo el BMS (como punto de partida, 0,5C ≈ ' + fmt(cap * 0.5, 'A') + ').']);
+      out.push(['Cargador', fmt(S * t.vmax, 'V') + ' CC/CV, de ' + fmt(cap * 0.2, 'A') + ' (0,2C) a ' + fmt(cap * 0.5, 'A') + ' (0,5C)']);
+      if (S > 16) out.push(['·', 'Pocos BMS pasan de 16S: busca uno de 20S–24S o divide el banco en dos.']);
+      if (P > 1) out.push(['·', 'Une primero cada grupo de ' + P + ' celdas en paralelo (con voltajes parecidos, ±0,05 V) y luego conecta los ' + S + ' grupos en serie: el BMS mide cada grupo.']);
+    } else if (o.tipo === 'nimh') {
+      out.push(['Cargador', 'con detección −ΔV, sin BMS; carga lenta a 0,1C = ' + fmt(cap * 0.1, 'A')]);
+    } else {
+      var k = o.tipo === 'pb12' ? 1 : 0.5;
+      out.push(['Cargador', 'de 3 etapas: ' + fmt(S * 14.4 * k, 'V') + ' (absorción) y ' + fmt(S * 13.6 * k, 'V') + ' (flotación), ' + fmt(cap * 0.1, 'A') + '–' + fmt(cap * 0.3, 'A')]);
+      if (P > 2) out.push(['·', 'Con plomo conviene la menor cantidad de baterías en paralelo (2 o 3 como máximo): es mejor una sola de mayor capacidad.']);
+    }
+    if (total > 100) out.push(['·', 'Son muchas conexiones (cada una es un posible fallo). Si puedes, usa celdas de más capacidad.']);
+    var alts = t.alt.filter(function (a) { return Math.abs(a - o.ahC) > 1e-9; }).map(function (a) { return d1(a) + ' Ah → ' + S * Math.ceil(o.Ah / a - 1e-9); });
+    if (alts.length) out.push(['·', 'Con otra capacidad por ' + (cel ? 'celda' : 'batería') + ' (solo por capacidad): ' + alts.join(' · ') + '.']);
+    return out;
+  }
+
+  /* =====================================================================
+     MIS CELDAS: registro y clasificación
+     ===================================================================== */
+  var FORMATOS_CEL = ['18650', '21700', '26650', '32700', '14500', '10440', '16340', 'bolsa (pouch)', 'prismática', 'otro'];
+  var MAXCAP = { '18650': 3800, '21700': 5300, '26650': 5800, '14500': 1100, '10440': 450, '16340': 900, '32700': 7500 };
+
+  function nn(v, mn, mx) { var x = typeof v === 'number' ? v : num(v); return (isFinite(x) && x >= mn && x <= mx) ? x : ''; }
+  function limpiar(x) {
+    if (!x || typeof x !== 'object') return null;
+    var et = txt(x.et, 60).trim(); if (!et) return null;
+    return { id: txt(x.id, 40) || crearId(), et: et, orig: txt(x.orig, 80).trim(), fmt: FORMATOS_CEL.indexOf(String(x.fmt)) !== -1 ? String(x.fmt) : 'otro',
+      nom: nn(x.nom, 1, 1e6), cap: nn(x.cap, 0, 1e6), ir: nn(x.ir, 0, 5000), v0: nn(x.v0, 0, 60), v1: nn(x.v1, 0, 60), dias: nn(x.dias, 0, 3650),
+      nota: txt(x.nota, 200).trim(), fecha: txt(x.fecha, 40) || new Date().toISOString() };
+  }
+  /* n: buena (≥ 80 %), baja (50–80 %), descartar, sin (faltan datos o la medida no cuadra) */
+  function evaluar(c) {
+    if (c.cap > 0 && MAXCAP[c.fmt] && c.cap > MAXCAP[c.fmt]) return { n: 'sin', m: 'Medida imposible para una ' + c.fmt + ' (el máximo real ronda ' + miles(MAXCAP[c.fmt]) + ' mAh): repite la prueba.' };
+    if (c.v0 > 0 && c.v1 > 0 && c.dias >= 2 && c.v0 - c.v1 > 0.1) return { n: 'descartar', m: 'Pierde ' + d2(c.v0 - c.v1) + ' V en ' + d1(c.dias) + ' días de reposo: autodescarga alta.' };
+    if (!(c.cap > 0)) return { n: 'sin', m: 'Falta medir la capacidad.' };
+    if (!(c.nom > 0)) return { n: 'sin', m: 'Falta la capacidad nominal para calcular el porcentaje.' };
+    var r = c.cap / c.nom, p = Math.round(r * 100);
+    if (r > 1.2) return { n: 'sin', m: 'Mide ' + p + ' % de la nominal: revisa la nominal o repite la medición.' };
+    if (r >= 0.8) return { n: 'buena', m: 'Conserva ' + p + ' % de su capacidad.' };
+    if (r >= 0.5) return { n: 'baja', m: 'Conserva ' + p + ' %: sirve para linternas, juguetes, cargas pequeñas.' };
+    return { n: 'descartar', m: 'Solo conserva ' + p + ' %.' };
+  }
+  var ETQ = { buena: ['Terminado', '✔ Buena'], baja: ['Pendiente', '↘ Baja carga'], descartar: ['Desguazado', '✖ Descartar'], sin: ['bt-sin', '? Sin evaluar'] };
+
+  function cargarCeldas() { return (window.TLD.leerArr(CLAVE) || []).map(limpiar).filter(Boolean); }
+  function guardarCeldas(l) { return window.TLD.escribir(CLAVE, l); }
+
+  function montarCeldas(cont, alCambiar) {
+    var lista = cargarCeldas(), editId = null, filtro = 'todas';
+    cont.appendChild(el('p', 'ayuda', 'Anota cada celda que rescates y pruebes. La app la clasifica por lo que conserva de su capacidad (buena desde 80 %), por lo que se autodescarga en reposo y detecta medidas imposibles.'));
+    var det = el('details', 'plegable'); det.open = !lista.length;
+    var sm = el('summary', '', '➕ Anotar una celda'); det.appendChild(sm);
+    var fm = el('form'); fm.setAttribute('autocomplete', 'off'); det.appendChild(fm);
+    function cTxt(id, l, ph, max) { var f = el('div', 'field'), lb = el('label', '', l); lb.setAttribute('for', id); f.appendChild(lb); var i = el('input'); i.type = 'text'; i.id = id; i.placeholder = ph || ''; i.maxLength = max || 60; f.appendChild(i); fm.appendChild(f); return i; }
+    var iEt = cTxt('ce-et', 'Etiqueta de la celda', 'Ej. Dell · celda 3'), iOr = cTxt('ce-or', 'De dónde salió (opcional)', 'Ej. laptop Dell Inspiron', 80); iOr.setAttribute('list', 'ce-lista');
+    var dl = el('datalist'); dl.id = 'ce-lista'; fm.appendChild(dl);
+    var ff = el('div', 'field'), lf = el('label', '', 'Formato'); lf.setAttribute('for', 'ce-fm'); ff.appendChild(lf);
+    var sF = el('select'); sF.id = 'ce-fm'; FORMATOS_CEL.forEach(function (f) { var o = el('option', '', f); o.value = f; sF.appendChild(o); }); ff.appendChild(sF); fm.appendChild(ff);
+    var g1 = el('div', 'calc-grid'); fm.appendChild(g1);
+    var iNo = campo(g1, 'ce-no', 'Capacidad nominal (mAh)', '', 'Ej. 2600').i, iCa = campo(g1, 'ce-ca', 'Capacidad medida (mAh)', '', 'Ej. 2150').i,
+      iIr = campo(g1, 'ce-ir', 'Resistencia interna (mΩ)', '', 'opcional').i, iV0 = campo(g1, 'ce-v0', 'Voltaje al cargarla (V)', '', 'Ej. 4,18').i,
+      iV1 = campo(g1, 'ce-v1', 'Voltaje tras reposo (V)', '', 'Ej. 4,16').i, iDi = campo(g1, 'ce-di', 'Días de reposo', '', 'Ej. 5').i;
+    var iNt = cTxt('ce-nt', 'Nota (opcional)', 'Ej. se calentó un poco al cargar', 200);
+    var bG = el('button', 'btn btn-primary', '💾 Guardar celda'); bG.type = 'submit'; fm.appendChild(bG);
+    var bC = boton('btn btn-sec', 'Cancelar edición', function () { reset(); }); bC.hidden = true; bC.style.marginTop = '10px'; fm.appendChild(bC);
+    cont.appendChild(det);
+
+    function origenes() {
+      dl.textContent = ''; var set = {};
+      try { window.TLD.equipos().forEach(function (e) { var n = [e.nombre, e.marca, e.modelo].filter(Boolean).join(' '); if (n && !set[n]) { set[n] = 1; var o = document.createElement('option'); o.value = n; dl.appendChild(o); } }); } catch (e) {}
+    }
+    function reset() { editId = null; fm.reset(); sm.textContent = '➕ Anotar una celda'; bG.textContent = '💾 Guardar celda'; bC.hidden = true; }
+    fm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var c = limpiar({ id: editId || crearId(), et: iEt.value, orig: iOr.value, fmt: sF.value, nom: iNo.value, cap: iCa.value, ir: iIr.value, v0: iV0.value, v1: iV1.value, dias: iDi.value, nota: iNt.value });
+      if (!c) { aviso('Escribe una etiqueta para la celda'); return; }
+      var copia;
+      if (editId) copia = lista.map(function (x) { if (x.id === editId) { c.fecha = x.fecha; return c; } return x; }); else copia = [c].concat(lista);
+      if (!guardarCeldas(copia)) return;
+      lista = copia; var fue = !!editId; reset(); det.open = false; pintar(); aviso(fue ? 'Cambios guardados ✔' : 'Celda guardada ✔'); if (alCambiar) alCambiar();
+    });
+
+    var resumen = el('div', 'bt-sum'); cont.appendChild(resumen);
+    var chips = el('div', 'chips'); chips.style.marginBottom = '8px'; cont.appendChild(chips);
+    var caja = el('div'); cont.appendChild(caja);
+
+    function pintar() {
+      origenes();
+      var ev = lista.map(function (c) { return evaluar(c); }), cuenta = { buena: 0, baja: 0, descartar: 0, sin: 0 }, suma = 0;
+      ev.forEach(function (e, i) { cuenta[e.n]++; if (e.n === 'buena') suma += lista[i].cap; });
+      resumen.hidden = !lista.length;
+      resumen.textContent = lista.length ? lista.length + (lista.length === 1 ? ' celda' : ' celdas') + ' · ' + cuenta.buena + (cuenta.buena === 1 ? ' buena' : ' buenas') + (cuenta.buena ? ' (suman ' + miles(suma) + ' mAh, media ' + miles(suma / cuenta.buena) + ' mAh)' : '') + ' · ' + cuenta.baja + ' de baja carga · ' + cuenta.descartar + ' para descartar' : '';
+      chips.textContent = '';
+      [['todas', 'Todas'], ['buena', 'Buenas'], ['baja', 'Baja carga'], ['descartar', 'Descartar'], ['sin', 'Sin evaluar']].forEach(function (f) {
+        var b = el('button', 'chip' + (filtro === f[0] ? ' on' : ''), f[1]); b.type = 'button'; b.setAttribute('aria-pressed', filtro === f[0] ? 'true' : 'false');
+        b.addEventListener('click', function () { filtro = f[0]; pintar(); }); chips.appendChild(b);
+      });
+      caja.textContent = '';
+      var vis = lista.map(function (c, i) { return { c: c, e: ev[i] }; }).filter(function (x) { return filtro === 'todas' || x.e.n === filtro; });
+      if (!vis.length) { caja.appendChild(el('div', 'empty', lista.length ? 'Ninguna celda en este grupo.' : 'Aún no hay celdas. Anota la primera arriba.')); return; }
+      vis.forEach(function (x) {
+        var c = x.c, e = x.e, it = el('div', 'item');
+        var cab = el('div'); cab.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:flex-start';
+        cab.appendChild(el('strong', '', c.et)); cab.appendChild(el('span', 'badge ' + ETQ[e.n][0], ETQ[e.n][1])); it.appendChild(cab);
+        var l1 = [c.fmt, c.orig].filter(Boolean).join(' · '); if (l1) it.appendChild(el('p', 'sub', l1));
+        var datos = [];
+        if (c.cap > 0) datos.push('Medida ' + miles(c.cap) + ' mAh' + (c.nom > 0 ? ' de ' + miles(c.nom) + ' nominales' : ''));
+        if (c.ir > 0) datos.push('IR ' + d1(c.ir) + ' mΩ');
+        if (c.v0 > 0 && c.v1 > 0) datos.push('Reposo ' + d2(c.v0) + ' → ' + d2(c.v1) + ' V' + (c.dias > 0 ? ' en ' + d1(c.dias) + ' d' : ''));
+        if (datos.length) it.appendChild(el('p', '', datos.join(' · ')));
+        it.appendChild(el('p', 'sub', e.m)); if (c.nota) it.appendChild(el('p', '', c.nota));
+        var ac = el('div', 'btn-row'); ac.style.marginTop = '8px';
+        ac.appendChild(boton('btn btn-sec', '✏️ Editar', function () {
+          editId = c.id; iEt.value = c.et; iOr.value = c.orig; sF.value = c.fmt; iNo.value = c.nom === '' ? '' : c.nom; iCa.value = c.cap === '' ? '' : c.cap; iIr.value = c.ir === '' ? '' : c.ir;
+          iV0.value = c.v0 === '' ? '' : c.v0; iV1.value = c.v1 === '' ? '' : c.v1; iDi.value = c.dias === '' ? '' : c.dias; iNt.value = c.nota;
+          sm.textContent = '✏️ Editar celda'; bG.textContent = '💾 Guardar cambios'; bC.hidden = false; det.open = true; det.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }));
+        ac.appendChild(boton('btn btn-danger', '🗑 Eliminar', function () {
+          var idx = lista.indexOf(c), copia = lista.filter(function (y) { return y.id !== c.id; });
+          if (!guardarCeldas(copia)) return; lista = copia; pintar(); if (alCambiar) alCambiar();
+          aviso('Celda eliminada', 'Deshacer', function () { var c2 = lista.slice(); c2.splice(Math.min(idx, c2.length), 0, c); if (guardarCeldas(c2)) { lista = c2; pintar(); if (alCambiar) alCambiar(); } });
+        }));
+        ac.lastChild.style.marginTop = '0'; it.appendChild(ac); caja.appendChild(it);
+      });
+    }
+    pintar();
+    return { media: function () { var b = lista.filter(function (c) { return evaluar(c).n === 'buena'; }); return b.length ? b.reduce(function (s, c) { return s + c.cap; }, 0) / b.length : 0; }, recargar: function () { lista = cargarCeldas(); pintar(); } };
+  }
+
+  /* =====================================================================
+     SECCIÓN
+     ===================================================================== */
+  H.registrar('bat', '🔋 Baterías', function (cont) {
+    cont.appendChild(el('p', 'ayuda', 'Cuántas baterías necesitas para un banco, tus celdas rescatadas y una referencia de tipos, formatos y BMS. Los modelos de celda salen de hojas de datos de los fabricantes: una celda usada rinde menos que lo que dice la hoja.'));
+    var mc = null;
+
+    /* --- 1. Banco --- */
+    cont.appendChild(acc('🧮 Armar un banco: ¿cuántas baterías necesito?', function (b) {
+      b.appendChild(el('p', 'ayuda', 'Dime el voltaje y la capacidad (Ah) del banco que quieres y qué celda vas a usar: te digo cuántas van en serie y en paralelo, el BMS y el cargador.'));
+      var ej = el('div', 'bt-ejem'); b.appendChild(ej);
+      var ft = el('div', 'field'), lt = el('label', '', 'Tipo de batería'); lt.setAttribute('for', 'bk-tipo'); ft.appendChild(lt);
+      var sT = el('select'); sT.id = 'bk-tipo'; Object.keys(TB).forEach(function (k) { var o = el('option', '', TB[k].n); o.value = k; sT.appendChild(o); }); ft.appendChild(sT); b.appendChild(ft);
+      var g = el('div', 'calc-grid'); b.appendChild(g);
+      var cV = campo(g, 'bk-v', 'Voltaje del banco (V)', '12', ''), cA = campo(g, 'bk-ah', 'Capacidad del banco (Ah)', '55', ''),
+        cI = campo(g, 'bk-i', 'Corriente que pedirá (A)', '', 'opcional'), cC = campo(g, 'bk-ac', 'Capacidad de cada celda (Ah)', '2.5', ''),
+        cIc = campo(g, 'bk-ic', 'Corriente de cada celda (A)', '', 'opcional'), cS = campo(g, 'bk-s', 'Forzar celdas en serie', '', 'opcional');
+      var res = el('div', 'calc-res'); b.appendChild(res);
+      [['12 V · 55 Ah', '12', '55'], ['24 V · 90 Ah', '24', '90'], ['48 V · 20 Ah', '48', '20']].forEach(function (x) {
+        var c = el('button', 'chip', x[0]); c.type = 'button'; c.addEventListener('click', function () { cV.i.value = x[1]; cA.i.value = x[2]; calc(); }); ej.appendChild(c);
+      });
+      function etiquetas() { var t = TB[sT.value], w = t.u === 'celda' ? 'celda' : 'batería'; cC.l.textContent = 'Capacidad de cada ' + w + ' (Ah)'; cIc.l.textContent = 'Corriente de cada ' + w + ' (A)'; cS.l.textContent = 'Forzar ' + (t.u === 'celda' ? 'celdas' : 'baterías') + ' en serie'; }
+      function calc() {
+        etiquetas();
+        var L = banco({ tipo: sT.value, V: num(cV.i.value), Ah: num(cA.i.value), I: num(cI.i.value), ahC: num(cC.i.value), iC: num(cIc.i.value), S: num(cS.i.value) });
+        res.textContent = '';
+        L.forEach(function (x) {
+          if (x[0] === '!') { res.appendChild(el('div', 'linea mal', x[1])); return; }
+          if (x[0] === '·') { res.appendChild(el('p', 'sub', x[1])); return; }
+          var r = el('div', 'linea'); r.appendChild(el('span', '', x[0])); r.appendChild(el('strong', '', x[1])); res.appendChild(r);
+        });
+      }
+      sT.addEventListener('change', function () { cC.i.value = String(TB[sT.value].ah).replace('.', ','); calc(); });
+      [cV, cA, cI, cC, cIc, cS].forEach(function (c) { c.i.addEventListener('input', calc); });
+      var bm = boton('btn btn-sec', '🔬 Usar la capacidad media de mis celdas buenas', function () {
+        var m = mc ? mc.media() : (function () { var b2 = cargarCeldas().filter(function (c) { return evaluar(c).n === 'buena'; }); return b2.length ? b2.reduce(function (s, c) { return s + c.cap; }, 0) / b2.length : 0; })();
+        if (!(m > 0)) { aviso('Aún no tienes celdas buenas en «Mis celdas»'); return; }
+        sT.value = 'liion'; cC.i.value = d2(m / 1000); calc(); aviso('Capacidad por celda: ' + miles(m) + ' mAh');
+      });
+      bm.style.marginTop = '10px'; b.appendChild(bm);
+      var bd = boton('btn btn-sec', '🧮 Calculadora directa (serie y paralelo → V, Ah, Wh)', function () { H.abrir('calc'); if (H.verCalc) H.verCalc('sp'); });
+      bd.style.marginTop = '10px'; b.appendChild(bd);
+      calc();
+    }, true));
+
+    /* --- 2. Mis celdas --- */
+    cont.appendChild(acc('📦 Mis celdas rescatadas (registro y prueba)', function (b) {
+      mc = montarCeldas(b, function () { H.refrescarBat && H.refrescarBat(); });
+      H.recargarCeldas = function () { if (mc) mc.recargar(); };
+    }));
+
+    /* --- 3. Tipos --- */
+    cont.appendChild(acc('📚 Tipos de batería y sus voltajes', function (b) {
+      TIPOS.forEach(function (t) {
+        var c = el('div', 'bt-card'); c.appendChild(el('h4', '', t.n.replace(/^🔋\s/, '')));
+        t.f.forEach(function (f) { fila(c, f[0], f[1]); });
+        c.appendChild(el('p', 'sub', 'Dónde las encuentras: ' + t.d)); c.appendChild(el('p', 'sub', 'Carga: ' + t.c)); c.appendChild(el('p', '', '⚠ ' + t.x));
+        b.appendChild(c);
+      });
+      b.appendChild(el('p', 'sub', 'Valores típicos: la hoja de datos de la celda manda.'));
+    }));
+
+    /* --- 4. Formatos --- */
+    cont.appendChild(acc('📏 Formatos de celda (18650, 21700…) y capacidades reales', function (b) {
+      FORMATOS.forEach(function (f) {
+        var c = el('div', 'bt-card'); c.appendChild(el('h4', '', f[0])); c.appendChild(el('p', 'sub', f[1])); fila(c, 'Capacidad típica', f[2]); c.appendChild(el('p', '', f[3])); b.appendChild(c);
+      });
+      b.appendChild(el('p', 'sub', 'Rangos orientativos. El código impreso en la celda (por ejemplo «INR18650-30Q») dice el modelo exacto.'));
+    }));
+
+    /* --- 5. Celdas conocidas --- */
+    cont.appendChild(acc('🏷️ Celdas conocidas (datos del fabricante)', function (b) {
+      b.appendChild(el('p', 'ayuda', 'Fabricantes de celdas habituales: Samsung SDI, LG Energy Solution, Panasonic (antes Sanyo), Sony/Murata, Molicel. Capacidades y corrientes de sus hojas de datos; una celda usada rinde menos.'));
+      CONOCIDAS.forEach(function (k) {
+        var c = el('div', 'bt-card'); c.appendChild(el('h4', '', k[0])); fila(c, 'Formato', k[1]); fila(c, 'Capacidad', k[2]); fila(c, 'Corriente máx. continua', k[3]);
+        if (k[4]) c.appendChild(el('p', 'sub', k[4])); b.appendChild(c);
+      });
+      sub(b, 'Cómo desconfiar');
+      lista(b, ['Una 18650 que dice más de ~3 600 mAh, o una 21700 de más de ~5 000 mAh, es falsa.', 'Las celdas de packs de laptops y herramientas suelen ser de marcas conocidas: lee el código impreso. Si está borrado, mide la capacidad.', 'Mide siempre: lo que importa es lo que la celda entrega hoy, no la etiqueta.']);
+    }));
+
+    /* --- 6. De qué equipo viene --- */
+    cont.appendChild(acc('🔍 ¿De qué equipo viene cada paquete?', function (b) {
+      b.appendChild(el('p', 'ayuda', 'Configuraciones habituales (varían por fabricante): cuenta las celdas en serie y sabrás qué BMS y qué cargador usar.'));
+      EQUIPOS.forEach(function (q) { var c = el('div', 'bt-card'); c.appendChild(el('h4', '', q[0])); c.appendChild(el('p', '', q[1])); b.appendChild(c); });
+      sub(b, 'Cómo saber las celdas en serie (Li-ion)');
+      b.appendChild(el('p', '', 'Voltaje nominal de la etiqueta ÷ 3,6 (o 3,7). Ejemplo: 36 V ÷ 3,6 = 10S. Con un multímetro, el voltaje total ÷ 3,7 da un valor aproximado.'));
+    }));
+
+    /* --- 7. BMS --- */
+    cont.appendChild(acc('🛡️ Guía de BMS', function (b) {
+      b.appendChild(el('p', 'ayuda', 'El BMS (sistema de gestión de batería) vigila cada grupo de celdas en serie y corta si algo sale de lo seguro.'));
+      sub(b, 'Qué hace');
+      lista(b, ['Sobrecarga: corta la carga si un grupo pasa de ~4,25–4,30 V (Li-ion) o ~3,7 V (LiFePO4).', 'Sobredescarga: corta la salida si un grupo baja de ~2,4–3,0 V (Li-ion) o ~2,0–2,5 V (LiFePO4).', 'Sobrecorriente y cortocircuito: corta en milisegundos.', 'Balanceo: iguala los grupos. Los baratos son «pasivos»: gastan el exceso en resistencias, con poca corriente (decenas de mA).', 'Temperatura (si trae sensor NTC): corta si se calienta o si hace demasiado frío para cargar.']);
+      sub(b, 'Cómo elegirlo');
+      lista(b, ['Mismo número de celdas en serie (S) que tu paquete: un 3S no sirve para 4S. Cuenta los grupos en serie, no el total de celdas.', 'Misma química: BMS de Li-ion (4,2 V) o de LiFePO4 (3,65 V). No se intercambian.', 'Corriente continua ≥ 1,25 × la corriente máxima real. Tamaños comunes: 10, 15, 20, 30, 40, 60, 80, 100 A.', 'Puerto común (carga y descarga por los mismos cables) o separado. El común es más simple.', 'El balanceo importa desde 3S o en bancos grandes.']);
+      sub(b, 'Conexión');
+      lista(b, ['Mide cada grupo con el multímetro antes de conectar: diferencias menores de 0,05 V entre grupos.', 'Sigue la serigrafía de la placa: normalmente primero B−, después los hilos de balanceo en orden ascendente y al final B+. Un orden equivocado puede dañar el BMS.', 'Cada grupo de celdas en paralelo cuenta como una sola «celda» para el BMS.', 'Primera prueba con carga pequeña, midiendo el voltaje de cada grupo y la temperatura del BMS.']);
+      sub(b, 'Ojo');
+      lista(b, ['Un módulo TP4056 sin protección no es un BMS; con DW01 + 8205 protege una sola celda (1S).', 'Los BMS baratos suelen aguantar menos de lo que dice su etiqueta: deja holgura y comprueba que no se caliente.']);
+      var bb = boton('btn btn-sec', '🔎 Ver módulos BMS en el Catálogo', function () { if (H.buscarTodo) H.buscarTodo('BMS'); }); b.appendChild(bb);
+    }));
+
+    /* --- 8. Recuperación --- */
+    cont.appendChild(acc('🔄 Recuperar una celda muy descargada', function (b) {
+      b.appendChild(el('p', 'ayuda', 'Muchas celdas que bajaron de 2,5 V se recuperan, casi nunca al 100 %: si llegan a ~80 % de su capacidad, valen la pena. Este es el procedimiento que se suele seguir, con los controles para saber si vale la pena seguir.'));
+      lista(b, [
+        '1. Revisa la celda: sin hinchazón, golpes, humedad, fugas ni olor. Mide el voltaje. Si marca ~0 V y no sube al empezar, descártala.',
+        '2. Precarga lenta con fuente de laboratorio o cargador con corriente limitada: 0,05–0,1C (para 2 500 mAh, unos 125–250 mA) con tope de 4,2 V, hasta pasar de ~3,0 V.',
+        '3. Vigila los primeros 10–15 minutos: temperatura y voltaje. Si se calienta más que tibia, se hincha o el voltaje se dispara, suspende.',
+        '4. Al pasar de ~3,0 V, sigue con carga normal CC/CV (0,2–0,5C) hasta 4,20 V.',
+        '5. Déjala en reposo unos días y vuelve a medir: si baja más de ~0,1 V, se autodescarga mucho. Descártala.',
+        '6. Mide su capacidad con una descarga controlada y anótala en «Mis celdas»: desde 80 % de su nominal es «buena»; entre 50 y 80 % sirve para cargas pequeñas.'
+      ]);
+      b.appendChild(el('p', 'sub', 'Haz todo esto sobre una superficie no inflamable (metal, cerámica, arena), sin dejarla sola mientras carga. Si una celda humea, huele raro o se hincha, aléjala de materiales combustibles.'));
+    }));
+  });
+
+  H.refrescarBat = function () {};
+  window.TLBAT = { banco: banco, evaluar: evaluar, limpiar: limpiar, clave: CLAVE, TB: TB };
 })();
 
 /*V9-END*/

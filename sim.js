@@ -1272,6 +1272,436 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
+/* ---- ui_stock ---- */
+/* =====================================================================
+   SIMULADOR · LISTA DE PIEZAS DEL CIRCUITO y comparación con el stock del taller
+   Módulo puro (sin DOM): agrupa las piezas de un circuito y las busca en el
+   inventario por categoría, palabras clave y valores escritos en el nombre.
+   Si no puede confirmar una coincidencia dice "revisar", nunca la da por buena.
+   ===================================================================== */
+(function (root) {
+  'use strict';
+  var SIM = root.TLSIM, TIPOS = SIM.TIPOS, fmt = SIM.fmt;
+  var API = {};
+
+  function norm(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+  function c3(x) { return Number(Number(x).toPrecision(3)); }
+  function coma(x) { return String(c3(x)).replace('.', ','); }
+  function potTxt(w) { return w === 0.125 ? '1/8 W' : w === 0.25 ? '1/4 W' : w === 0.5 ? '1/2 W' : coma(w) + ' W'; }
+  function capTxt(f) { return f >= 1e-6 && f < 1 ? coma(f * 1e6) + ' µF' : fmt(f, 'F'); }
+  function cerca(a, b, tol) { return b > 0 && Math.abs(a - b) <= b * tol; }
+
+  /* ---------- números con unidad dentro de un texto: "4k7", "100nF", "1/4W 330Ω", "5V1" ---------- */
+  var MUL = { p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9 };
+  var TAMANOS = /^(0201|0402|0603|0805|1206|1210|1812|2010|2512)$/;
+  function unidad(s) {
+    if (!s) return '';
+    var l = s.toLowerCase();
+    if (l === 'ohm' || l === 'ohms' || s === 'Ω' || s === 'Ω') return 'ohm';
+    if (l === 'hz') return 'Hz';
+    return s.toUpperCase();
+  }
+  function valores(texto) {
+    var t = String(texto == null ? '' : texto).replace(/\s+/g, ' '), out = [];
+    t = t.replace(/(\d+)([pnuµμmkKMG])(\d{1,3})(?![A-Za-z0-9])/g, function (m, a, p, b) { out.push({ v: parseFloat(a + '.' + b) * MUL[p], u: '', pf: true }); return ' '; });
+    t = t.replace(/(\d+)[rR](\d{1,3})(?![A-Za-z0-9])/g, function (m, a, b) { out.push({ v: parseFloat(a + '.' + b), u: 'ohm', pf: false }); return ' '; });
+    t = t.replace(/(\d+)[vV](\d{1,2})(?![A-Za-z0-9])/g, function (m, a, b) { out.push({ v: parseFloat(a + '.' + b), u: 'V', pf: false }); return ' '; });
+    t = t.replace(/(\d)\s+((?:meg|Meg|MEG|[pnuµμmkKM])?(?:ohms?|Ohms?|Ω|Ω|Hz|[FHVAW]))(?![A-Za-z])/g, '$1$2');
+    t = t.replace(/(\d)\s+([kKM])(?![A-Za-z])/g, '$1$2');
+    var re = /(\d+(?:[.,]\d+)?)(meg|Meg|MEG|[pnuµμmkKMG])?(ohms?|Ohms?|Ω|Ω|Hz|HZ|hz|[fFhHvVaAwW])?(?![A-Za-z0-9µμΩΩ])(?!\s*%)/g, m;
+    while ((m = re.exec(t))) {
+      var crudo = m[1], pre = m[2], uni = m[3], antes = m.index > 0 ? t.charAt(m.index - 1) : '', desp = t.charAt(m.index + m[0].length);
+      var desnudo = !pre && !uni;
+      if (desnudo) {
+        if (antes === '/' || desp === '/') continue;
+        if (/[A-Za-z]/.test(antes) && !/[rR]/.test(antes)) continue;
+        if (TAMANOS.test(crudo)) continue;
+      }
+      var v = parseFloat(crudo.replace(',', '.'));
+      if (!isFinite(v)) continue;
+      if (pre) v *= /^meg$/i.test(pre) ? 1e6 : MUL[pre];
+      out.push({ v: v, u: unidad(uni), pf: !!pre });
+    }
+    return out;
+  }
+  var ohmOK = function (x) { return x.u === 'ohm' || x.u === ''; };
+  var capOK = function (x) { return x.u === 'F' || (x.u === '' && x.pf); };
+  var indOK = function (x) { return x.u === 'H' || (x.u === '' && x.pf); };
+  var vOK = function (x) { return x.u === 'V'; };
+  var aOK = function (x) { return x.u === 'A'; };
+  /* 'si' = hay un valor igual; 'no' = hay valores pero ninguno coincide; 'nada' = el texto no trae valor de ese tipo */
+  function buscaVal(vals, ok, v, tol) {
+    var hay = false;
+    for (var i = 0; i < vals.length; i++) { if (!ok(vals[i])) continue; hay = true; if (cerca(vals[i].v, v, tol)) return 'si'; }
+    return hay ? 'no' : 'nada';
+  }
+  function res(est, nota, n) { return { e: est, nota: nota || '', n: n }; }
+
+  /* ---------- tablas conocidas ---------- */
+  var ZEN47 = [3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1, 10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91, 100]; /* 1N4728 … 1N4764 */
+  var CANALES = [[/\b(lm358|lm1458|tl072|tl082|ne5532|lm833|mcp602)\b/, 2], [/\b(lm324|tl074|tl084)\b/, 4]];
+  var COLORES = [['rojo', /\b(rojo|rojos|roja|red)\b/], ['verde', /\b(verde|verdes|green)\b/], ['amarillo', /\b(amarillo|amarillos|ambar|amber|naranja|orange|yellow)\b/], ['azul', /\b(azul|azules|blue)\b/], ['blanco', /\b(blanco|blancos|white)\b/]];
+  var RE_NPN = /\b(2n2222a?|pn2222a?|2n3904|bc54[6-9]|bc550|bc337|bc338|bc639|bc10[789]|bd135|bd137|bd139|bd233|tip31|tip41|tip120|tip122|tip3055|2n3055|2n5551|2n4401|2n5088|2n2219a?|s8050|c945|c1815|mpsa42|mpsa06|2sc\d+|2sd\d+)/;
+  var RE_PNP = /\b(2n2907a?|pn2907a?|2n3906|bc55[6-9]|bc560|bc327|bc328|bc640|bc17[789]|bd136|bd138|bd140|bd234|tip32|tip42|tip125|tip127|2n4403|2n5401|s8550|a1015|a733|mpsa92|mpsa56|2sa\d+|2sb\d+)/;
+  var RE_PMOS = /canal p|p-channel|\bpmos\b|\birf9|\birfr9|\birfu9|\birf4905|\birf5305|\bao3401|\bfqp\d+p|\bstp\d+p|\birl9/;
+  var RE_NMOS = /canal n|n-channel|\bnmos\b|\birf[a-z]?\d|\birl[a-z]?\d|\b2n7000|\b2n7002|\bbs170|\bbss138|\bao3400|\bfqp\d+n|\bstp\d+n/;
+
+  function colorDe(nt) { var r = []; COLORES.forEach(function (c) { if (c[1].test(nt)) r.push(c[0]); }); return r; }
+  function polar(nt) {
+    var a = /\bnpn\b/.test(nt), b = /\bpnp\b/.test(nt);
+    if (a && !b) return 'NPN'; if (b && !a) return 'PNP';
+    if (a && b) return null;
+    var n = RE_NPN.test(nt), p = RE_PNP.test(nt);
+    if (n && !p) return 'NPN'; if (p && !n) return 'PNP';
+    return null;
+  }
+  function canalMos(nt) { var p = RE_PMOS.test(nt), n = RE_NMOS.test(nt); if (p) return 'P'; if (n) return 'N'; return null; }
+  function subDiodo(nt) {
+    if (/schottky|\b1n581[7-9]|\b1n582[0-2]|\bsb[1-9]\d{2}\b|\bss[1-9]\d\b|\bbat[4-8]\d|\bsr\d{3}\b|\bmbr/.test(nt)) return 'schottky';
+    if (/1n4148|1n914|1n4448|\bsenal\b|signal|\bbav\d\d|\bll4148/.test(nt)) return 'señal';
+    if (/1n400[1-7]|1n540[0-8]|rectific|\bfr[13]0[1-7]\b|\buf400[1-7]|\bmur\d|\bm[1-7]\b/.test(nt)) return 'rectificador';
+    return null;
+  }
+  function vzDe(f) {
+    var r = [], m = /1n47([2-6]\d)/.exec(f.nt);
+    if (m) { var k = parseInt(m[1], 10) - 28; if (k >= 0 && k < ZEN47.length) r.push(ZEN47[k]); }
+    f.vals.forEach(function (x) { if (vOK(x)) r.push(x.v); });
+    return r;
+  }
+  function vRegDe(nt) {
+    var m = /\b(?:l|lm|ua|mc|ka|kia)?78(0[5689]|1[0258]|2[04])\b/.exec(nt);
+    if (m) return { v: parseInt(m[1], 10), bajo: false };
+    m = /\b(?:lm)?78l(\d\d)\b/.exec(nt);
+    if (m) return { v: parseInt(m[1], 10), bajo: true };
+    if (/1117[-\s]?3[.,]?3|ld1117s?33|lm3940/.test(nt)) return { v: 3.3, bajo: false };
+    return null;
+  }
+  function canalesOA(nt) { for (var i = 0; i < CANALES.length; i++) if (CANALES[i][0].test(nt)) return CANALES[i][1]; return 1; }
+  var STD_REL = [3, 5, 6, 9, 12, 24, 48];
+  function relNominal(vpick) {
+    var nom = vpick / 0.75, best = STD_REL[0], i;
+    for (i = 0; i < STD_REL.length; i++) if (Math.abs(Math.log(STD_REL[i] / nom)) < Math.abs(Math.log(best / nom))) best = STD_REL[i];
+    return Math.abs(Math.log(best / nom)) < 0.15 ? best : null;
+  }
+
+  /* ---------- definiciones por tipo de pieza ----------
+     clave(par): agrupa piezas iguales · datos(par): lo que se acumula · etq(g): texto para mostrar
+     cand: filas del stock que podrían servir · casa(f, g): 'si' | 'quiza' | 'no' */
+  var DEF = {
+    R: {
+      cat: 'Resistencia', cats: ['Resistencia'], kw: /resisten|resistor|ohm/, ex: /potenci|trimmer|preset|ntc|ptc|termistor|varistor|\bldr\b|fotorresist/,
+      clave: function (q) { return 'R' + c3(q.ohm); }, datos: function (q) { return { ohm: q.ohm, pot: q.pot }; },
+      nombre: function (g) { return 'Resistencia ' + fmt(g.ohm, 'Ω'); }, valor: function (g) { return fmt(g.ohm, 'Ω'); },
+      etq: function (g) { return 'Resistencia ' + fmt(g.ohm, 'Ω'); },
+      aviso: function (g) { return g.pot > 0.25 ? 'En el simulador está configurada para ' + potTxt(g.pot) + (g.pot >= 50 ? ' (un valor alto para que no se queme en la prueba)' : '') + ': calcula cuánta potencia disipa de verdad (V²/R) y elige una real de esa potencia o más.' : ''; },
+      casa: function (f, g) {
+        var r = buscaVal(f.vals, ohmOK, g.ohm, 0.011);
+        return r === 'si' ? res('si') : r === 'no' ? res('no') : res('quiza', 'sin valor claro: revisa si trae ' + fmt(g.ohm, 'Ω'));
+      }
+    },
+    POT: {
+      cat: 'Resistencia', cats: [], kw: /potenci|trimmer|trimpot|preset/, ex: null,
+      clave: function (q) { return 'POT' + c3(q.ohm); }, datos: function (q) { return { ohm: q.ohm }; },
+      nombre: function (g) { return 'Potenciómetro ' + fmt(g.ohm, 'Ω'); }, valor: function (g) { return fmt(g.ohm, 'Ω'); },
+      etq: function (g) { return 'Potenciómetro ' + fmt(g.ohm, 'Ω'); },
+      casa: function (f, g) {
+        var r = buscaVal(f.vals, ohmOK, g.ohm, 0.011);
+        return r === 'si' ? res('si') : r === 'no' ? res('no') : res('quiza', 'sin valor claro: revisa si es de ' + fmt(g.ohm, 'Ω'));
+      }
+    },
+    NTC: {
+      cat: 'Resistencia', cats: [], kw: /\bntc\b|termistor/, ex: /\bptc\b/,
+      clave: function (q) { return 'NTC' + c3(q.r25); }, datos: function (q) { return { ohm: q.r25 }; },
+      nombre: function (g) { return 'Termistor NTC ' + fmt(g.ohm, 'Ω'); }, valor: function (g) { return fmt(g.ohm, 'Ω'); },
+      etq: function (g) { return 'Termistor NTC ' + fmt(g.ohm, 'Ω') + ' a 25 °C'; },
+      casa: function (f, g) {
+        var r = buscaVal(f.vals, ohmOK, g.ohm, 0.011);
+        return r === 'si' ? res('si') : r === 'no' ? res('no') : res('quiza', 'sin valor claro: revisa si es de ' + fmt(g.ohm, 'Ω'));
+      }
+    },
+    C: {
+      cat: 'Capacitor', cats: ['Capacitor'], kw: /capacit|condensador|electrolit|ceramic|\bmlcc\b/, ex: null,
+      clave: function (q) { return 'C' + c3(q.f); }, datos: function (q) { return { f: q.f, vmax: q.vmax, polar: q.polar ? 1 : 0 }; },
+      exigeV: function (g) { return g.polar || g.vmax > 50; },
+      nombre: function (g) { return 'Capacitor ' + capTxt(g.f) + (g.polar ? ' electrolítico' : ''); }, valor: function (g) { return capTxt(g.f); },
+      etq: function (g) { return 'Capacitor ' + capTxt(g.f) + (g.polar ? ' electrolítico' : '') + (DEF.C.exigeV(g) ? ' · ≥ ' + coma(g.vmax) + ' V' : ''); },
+      casa: function (f, g) {
+        var r = buscaVal(f.vals, capOK, g.f, 0.011);
+        if (r === 'no') return res('no');
+        if (r === 'nada') return res('quiza', 'sin valor claro: revisa si trae ' + capTxt(g.f));
+        if (DEF.C.exigeV(g)) {
+          var vs = f.vals.filter(vOK).map(function (x) { return x.v; });
+          if (vs.length && Math.max.apply(null, vs) < g.vmax * 0.999) return res('quiza', 'aguanta ' + coma(Math.max.apply(null, vs)) + ' V y el circuito usa ' + coma(g.vmax) + ' V');
+        }
+        return res('si');
+      }
+    },
+    L: {
+      cat: 'Bobina / Transformador', cats: ['Bobina / Transformador'], kw: /bobina|inductor|choke|inductancia/, ex: /transformador|trafo/,
+      clave: function (q) { return 'L' + c3(q.h); }, datos: function (q) { return { h: q.h, imax: q.imax }; },
+      nombre: function (g) { return 'Bobina ' + fmt(g.h, 'H'); }, valor: function (g) { return fmt(g.h, 'H'); },
+      etq: function (g) { return 'Bobina ' + fmt(g.h, 'H') + (g.imax > 1 ? ' · ≥ ' + coma(g.imax) + ' A' : ''); },
+      casa: function (f, g) {
+        var r = buscaVal(f.vals, indOK, g.h, 0.011);
+        return r === 'si' ? res('si') : r === 'no' ? res('no') : res('quiza', 'sin valor claro: revisa si es de ' + fmt(g.h, 'H'));
+      }
+    },
+    BAT: {
+      cat: 'Batería', cats: ['Batería'], kw: /bateria|\bpila|\bbat\b|baterias/, ex: null,
+      clave: function (q) { return 'BAT' + c3(q.v); }, datos: function (q) { return { v: q.v }; },
+      nombre: function (g) { return 'Batería ' + fmt(g.v, 'V'); }, valor: function (g) { return fmt(g.v, 'V'); },
+      etq: function (g) { return 'Batería o pila de ' + fmt(g.v, 'V'); },
+      casa: function (f, g) {
+        var r = buscaVal(f.vals, vOK, g.v, 0.06);
+        return r === 'si' ? res('si') : r === 'no' ? res('no') : res('quiza', 'sin voltaje claro: revisa si es de ' + fmt(g.v, 'V'));
+      }
+    },
+    SW: {
+      cat: 'Otro', cats: [], kw: /interruptor|pulsador|switch|boton|\bsw\b/, ex: null,
+      clave: function () { return 'SW'; }, datos: function () { return {}; },
+      nombre: function () { return 'Interruptor o pulsador'; }, valor: function () { return ''; }, etq: function () { return 'Interruptor o pulsador'; },
+      casa: function () { return res('si'); }
+    },
+    D: {
+      cat: 'Diodo', cats: ['Diodo'], kw: /diodo|diode|1n4148|1n400\d|1n540\d|schottky|rectific/, ex: /zener|bzx|1n47[2-6]\d|\bled\b|puente|bridge|\bkbp|\bkbl|\bkbu|\bgbu|\bw10\b|\bb80c/,
+      clave: function (q) { return 'D' + q.modelo; }, datos: function (q) { return { modelo: q.modelo, imax: q.imax }; },
+      ej: { 'señal': '1N4148', rectificador: '1N4007', schottky: '1N5819' },
+      nombre: function (g) { return 'Diodo ' + g.modelo + ' (p. ej. ' + DEF.D.ej[g.modelo] + ')'; }, valor: function () { return ''; },
+      etq: function (g) { return 'Diodo ' + g.modelo + ' (p. ej. ' + DEF.D.ej[g.modelo] + ')' + (g.imax > 1 ? ' · ≥ ' + coma(g.imax) + ' A' : ''); },
+      casa: function (f, g) {
+        var s = subDiodo(f.nt);
+        if (!s) return res('quiza', 'no dice si es de ' + g.modelo);
+        if (s !== g.modelo) return res('no');
+        if (g.imax > 1 && /1n400[1-7]/.test(f.nt)) return res('quiza', 'los 1N4001–1N4007 son de 1 A y el circuito pide ≥ ' + coma(g.imax) + ' A');
+        return res('si');
+      }
+    },
+    DZ: {
+      cat: 'Diodo', cats: [], kw: /zener|bzx|1n47[2-6]\d/, ex: null,
+      clave: function (q) { return 'DZ' + c3(q.vz); }, datos: function (q) { return { vz: q.vz, pmax: q.pmax }; },
+      nombre: function (g) { return 'Diodo Zener ' + fmt(g.vz, 'V'); }, valor: function (g) { return fmt(g.vz, 'V'); },
+      etq: function (g) { return 'Diodo Zener ' + fmt(g.vz, 'V') + (g.pmax > 0.5 ? ' · ≥ ' + coma(g.pmax) + ' W' : ''); },
+      casa: function (f, g) {
+        var vs = vzDe(f);
+        if (!vs.length) return res('quiza', 'sin voltaje claro: revisa si es de ' + fmt(g.vz, 'V'));
+        return vs.some(function (v) { return cerca(v, g.vz, 0.03); }) ? res('si') : res('no');
+      }
+    },
+    LED: {
+      cat: 'Pantalla / LED', cats: ['Pantalla / LED'], kw: /\bleds?\b|diodo led|diodo emisor/, ex: /display|7 seg|siete seg|\blcd\b|oled|matriz|pantalla|infrarroj|\bir\b|laser|fotodiodo/,
+      clave: function (q) { return 'LED' + q.color; }, datos: function (q) { return { color: q.color }; },
+      nombre: function (g) { return 'LED ' + g.color; }, valor: function () { return ''; }, etq: function (g) { return 'LED ' + g.color; },
+      casa: function (f, g) {
+        var c = colorDe(f.nt);
+        if (!c.length) return res('quiza', 'no dice el color');
+        return c.indexOf(g.color) >= 0 ? res('si') : res('no');
+      }
+    },
+    Q: {
+      cat: 'Transistor', cats: ['Transistor'], kw: /transistor|\bbjt\b|\bnpn\b|\bpnp\b|2n2222|2n3904|2n2907|2n3906|\bbc5[4-6]\d|\bbc3[23]\d|\bbd13\d|\bbd14\d|\btip\d+|2n3055|s805\d|\bc945|\ba733|\b2s[abcd]\d+|pn2222|\bmpsa\d+|2n5551|2n5401/,
+      ex: /mosfet|\birf[a-z]?\d|\birl[a-z]?\d|\bfqp|2n7000|\bbs170|\bbss138|\bao34/,
+      clave: function (q) { return 'Q' + q.tipo; }, datos: function (q) { return { tipo: q.tipo }; },
+      nombre: function (g) { return 'Transistor ' + g.tipo + (g.tipo === 'NPN' ? ' (p. ej. 2N2222 o BC547)' : ' (p. ej. 2N3906 o BC557)'); }, valor: function () { return ''; },
+      etq: function (g) { return 'Transistor ' + g.tipo + (g.tipo === 'NPN' ? ' (p. ej. 2N2222 o BC547)' : ' (p. ej. 2N3906 o BC557)'); },
+      casa: function (f, g) {
+        var p = polar(f.nt);
+        if (!p) return res('quiza', 'no dice si es NPN o PNP');
+        return p === g.tipo ? res('si') : res('no');
+      }
+    },
+    M: {
+      cat: 'MOSFET', cats: ['MOSFET'], kw: /mosfet|\birf[a-z]?\d|\birl[a-z]?\d|\bfqp\d|2n7000|2n7002|\bbs170|\bbss138|\bao340[01]|\bnmos\b|\bpmos\b|canal [np]\b|p-channel|n-channel|\bstp\d+[np]/, ex: null,
+      clave: function (q) { return 'M' + q.tipo; }, datos: function (q) { return { tipo: q.tipo, vth: q.vth }; },
+      nombre: function (g) { return 'MOSFET canal ' + g.tipo; }, valor: function () { return ''; },
+      etq: function (g) { return 'MOSFET canal ' + g.tipo + ' · Vth ≈ ' + coma(g.vth) + ' V'; },
+      casa: function (f, g) {
+        var c = canalMos(f.nt);
+        if (!c) return res('quiza', 'no dice si es de canal N o P');
+        return c === g.tipo ? res('si') : res('no');
+      }
+    },
+    PUENTE: {
+      cat: 'Diodo', cats: [], kw: /puente|bridge|\bkbp\d*|\bkbl\d*|\bkbu\d*|\bgbu\d*|\bgbj\d*|\bdb10\d|\bb80c\d*|\bdf0\d+|\bmb\d+s\b|\bw0\d{2}\b|\b2w\d+/, ex: null,
+      clave: function () { return 'PUENTE'; }, datos: function () { return {}; },
+      nombre: function () { return 'Puente rectificador'; }, valor: function () { return ''; }, etq: function () { return 'Puente rectificador (o 4 diodos rectificadores)'; },
+      casa: function () { return res('si'); }
+    },
+    OA: {
+      cat: 'Integrado', cats: [], kw: /operacional|op-?amp|\b(?:lm|ua|mc|sn)?741\b|\blm358\b|\blm324\b|\btl0[78][124]\b|\bne5532\b|\bop-?07\b|\blm1458\b|\blf35[67]\b|\blm833\b/, ex: null,
+      clave: function () { return 'OA'; }, datos: function () { return {}; },
+      nombre: function () { return 'Amplificador operacional (p. ej. LM358 o TL072)'; }, valor: function () { return ''; },
+      etq: function () { return 'Amplificador operacional (p. ej. LM358 o TL072)'; },
+      casa: function (f) { return res('si', '', canalesOA(f.nt)); }
+    },
+    REG: {
+      cat: 'Integrado', cats: [], kw: /\b(?:l|lm|ua|mc|ka|kia)?78(0[5689]|1[0258]|2[04])\b|\b(?:lm)?78l\d\d\b|1117|ld1117|lm3940|regulador/, ex: null,
+      clave: function (q) { return 'REG' + c3(q.vout); }, datos: function (q) { return { vout: q.vout, imax: q.imax }; },
+      nombre: function (g) { return 'Regulador de ' + fmt(g.vout, 'V') + ' (' + DEF.REG.ej(g.vout) + ')'; }, valor: function (g) { return fmt(g.vout, 'V'); },
+      ej: function (v) { return v === 3.3 ? 'p. ej. AMS1117-3.3' : 'p. ej. 78' + ('0' + Math.round(v)).slice(-2); },
+      etq: function (g) { return 'Regulador de ' + fmt(g.vout, 'V') + ' (' + DEF.REG.ej(g.vout) + ')'; },
+      casa: function (f, g) {
+        var r = vRegDe(f.nt);
+        if (!r) return res('quiza', 'no dice el voltaje: revisa si es de ' + fmt(g.vout, 'V'));
+        if (!cerca(r.v, g.vout, 0.01)) return res('no');
+        return r.bajo ? res('quiza', 'es de la familia 78L (solo 100 mA): revisa que la carga no pase de eso') : res('si');
+      }
+    },
+    TL431: {
+      cat: 'Integrado', cats: [], kw: /tl431|\b431\b|referencia (de )?voltaje|referencia shunt/, ex: null,
+      clave: function () { return 'TL431'; }, datos: function () { return {}; },
+      nombre: function () { return 'Referencia TL431'; }, valor: function () { return ''; }, etq: function () { return 'Referencia TL431'; },
+      casa: function () { return res('si'); }
+    },
+    NE555: {
+      cat: 'Integrado', cats: [], kw: /\b(?:ne|lm|ca|na|sa|tlc|icm|ts|lmc)?555[a-z]?\b|\b7555\b|temporizador/, ex: null,
+      clave: function (q) { return 'NE555' + q.tipo; }, datos: function (q) { return { tipo: q.tipo }; },
+      nombre: function (g) { return g.tipo === 'CMOS' ? 'Temporizador 555 CMOS (p. ej. TLC555)' : 'Temporizador NE555'; }, valor: function () { return ''; },
+      etq: function (g) { return g.tipo === 'CMOS' ? 'Temporizador 555 CMOS (p. ej. TLC555)' : 'Temporizador NE555'; },
+      casa: function (f, g) {
+        var cm = /tlc555|icm7555|\b7555\b|ts555|lmc555|cmos/.test(f.nt);
+        if (g.tipo === 'CMOS') return cm ? res('si') : res('quiza', 'parece un 555 normal y el circuito usa uno CMOS');
+        return cm ? res('quiza', 'es un 555 CMOS y el circuito usa el normal (se comportan distinto)') : res('si');
+      }
+    },
+    OPTO: {
+      cat: 'Integrado', cats: [], kw: /optoacoplador|optocoupler|\bopto\b|\bpc817|\bel817|\bltv-?817|\bsfh615|\b4n2[5-8]|\b4n3[5-7]|\bcny17|\bh11a\d/, ex: null,
+      clave: function () { return 'OPTO'; }, datos: function () { return {}; },
+      nombre: function () { return 'Optoacoplador (p. ej. PC817)'; }, valor: function () { return ''; }, etq: function () { return 'Optoacoplador (p. ej. PC817)'; },
+      casa: function () { return res('si'); }
+    },
+    TR: {
+      cat: 'Bobina / Transformador', cats: [], kw: /transformador|trafo/, ex: null,
+      clave: function (q) { return 'TR' + c3(q.relacion); }, datos: function (q) { return { rel: q.relacion }; },
+      nombre: function (g) { return 'Transformador reductor ' + coma(g.rel) + ':1'; }, valor: function () { return ''; },
+      etq: function (g) { return 'Transformador ' + coma(g.rel) + ':1'; },
+      casa: function (f, g) { return res('quiza', 'confirma que su relación (≈ ' + coma(g.rel) + ':1) y su secundario sirvan para este circuito'); }
+    },
+    RLY: {
+      cat: 'Relé', cats: ['Relé'], kw: /\brele\b|reles|relay|\brly\b/, ex: null,
+      nom: function (g) { return relNominal(g.vpick); },
+      clave: function (q) { return 'RLY' + (relNominal(q.vpick) || 'x' + c3(q.vpick)); }, datos: function (q) { return { vpick: q.vpick, rbob: q.rbob }; },
+      nombre: function (g) { var n = DEF.RLY.nom(g); return 'Relé de bobina ' + (n ? '≈ ' + n + ' V' : 'que cierra a ' + coma(g.vpick) + ' V'); }, valor: function (g) { var n = DEF.RLY.nom(g); return n ? n + ' V' : ''; },
+      etq: function (g) { var n = DEF.RLY.nom(g); return 'Relé de bobina ' + (n ? '≈ ' + n + ' V' : 'que cierra a ' + coma(g.vpick) + ' V') + ' (≈ ' + fmt(g.rbob, 'Ω') + ')'; },
+      casa: function (f, g) {
+        var n = DEF.RLY.nom(g);
+        if (!n) return res('quiza', 'confirma que su bobina cierre a ' + coma(g.vpick) + ' V');
+        var r = buscaVal(f.vals, vOK, n, 0.08);
+        return r === 'si' ? res('si') : r === 'no' ? res('no') : res('quiza', 'sin voltaje de bobina claro: revisa si es de ' + n + ' V');
+      }
+    },
+    FUS: {
+      cat: 'Otro', cats: [], kw: /fusible|\bfuse\b/, ex: null,
+      clave: function (q) { return 'FUS' + c3(q.imax); }, datos: function (q) { return { imax: q.imax }; },
+      nombre: function (g) { return 'Fusible de ' + fmt(g.imax, 'A'); }, valor: function (g) { return fmt(g.imax, 'A'); }, etq: function (g) { return 'Fusible de ' + fmt(g.imax, 'A'); },
+      casa: function (f, g) {
+        var r = buscaVal(f.vals, aOK, g.imax, 0.011);
+        return r === 'si' ? res('si') : r === 'no' ? res('no') : res('quiza', 'sin corriente clara: revisa si es de ' + fmt(g.imax, 'A'));
+      }
+    },
+    MOV: {
+      cat: 'Otro', cats: [], kw: /varistor|\bmov\b|\b\d{2}d\d{3}k?\b/, ex: null,
+      clave: function (q) { return 'MOV' + c3(q.vv); }, datos: function (q) { return { vv: q.vv }; },
+      nombre: function (g) { return 'Varistor ' + fmt(g.vv, 'V'); }, valor: function (g) { return fmt(g.vv, 'V'); }, etq: function (g) { return 'Varistor de ' + fmt(g.vv, 'V') + ' a 1 mA'; },
+      casa: function (f, g) {
+        return buscaVal(f.vals, vOK, g.vv, 0.12) === 'si' ? res('si') : res('quiza', 'confirma el voltaje del varistor (el circuito pide ' + fmt(g.vv, 'V') + ' a 1 mA)');
+      }
+    }
+  };
+  var ORDEN = ['R', 'POT', 'NTC', 'C', 'L', 'SW', 'D', 'DZ', 'LED', 'Q', 'M', 'PUENTE', 'OA', 'REG', 'TL431', 'NE555', 'OPTO', 'TR', 'RLY', 'FUS', 'MOV', 'BAT'];
+  var MAXS = { pot: 1, vmax: 1, imax: 1, pmax: 1, vth: 0 };
+
+  function par(q, k) {
+    var d = TIPOS[q.t] && TIPOS[q.t].p[k]; if (!d) return undefined;
+    var v = q.p && q.p[k] !== undefined && q.p[k] !== null ? q.p[k] : d.def;
+    return d.sel || d.bool ? v : (isFinite(v) ? +v : d.def);
+  }
+  function params(q) { var o = {}; Object.keys(TIPOS[q.t].p).forEach(function (k) { o[k] = par(q, k); }); return o; }
+
+  /* ---------- agrupa las piezas del circuito ---------- */
+  function agrupar(partes) {
+    var grupos = {}, extras = {}, lista = [];
+    (partes || []).forEach(function (q) {
+      if (!q || !TIPOS[q.t]) return;
+      if (q.t === 'V') {
+        var pv = params(q), txt = pv.forma === 'cc' ? 'Fuente de alimentación de ' + fmt(pv.amp, 'V') + ' (continua)' : 'Generador o fuente de señal (' + pv.forma + ', ' + fmt(pv.amp, 'V') + ', ' + fmt(pv.f, 'Hz') + ')';
+        extras[txt] = (extras[txt] || 0) + 1; return;
+      }
+      if (q.t === 'I') { extras['Fuente de corriente'] = (extras['Fuente de corriente'] || 0) + 1; return; }
+      var df = DEF[q.t]; if (!df) return;
+      var pr = params(q), k = df.clave(pr), dt = df.datos(pr), g = grupos[k];
+      if (!g) { g = grupos[k] = { tipo: q.t, clave: k, n: 0, d: dt }; lista.push(g); }
+      else Object.keys(dt).forEach(function (c) { if (MAXS[c] === 1 && dt[c] > g.d[c]) g.d[c] = dt[c]; if (c === 'polar' && dt[c]) g.d[c] = 1; });
+      g.n++;
+    });
+    lista.sort(function (a, b) { return ORDEN.indexOf(a.tipo) - ORDEN.indexOf(b.tipo); });
+    return { grupos: lista, extras: Object.keys(extras).map(function (t) { return (extras[t] > 1 ? extras[t] + ' × ' : '') + t; }) };
+  }
+
+  /* ---------- compara con el stock ---------- */
+  function filasStock(stock) {
+    var out = [];
+    (Array.isArray(stock) ? stock : []).forEach(function (p, i) {
+      if (!p || typeof p !== 'object') return;
+      var n = parseInt(p.cantidad, 10); if (!isFinite(n) || n < 0) n = 0;
+      var texto = String(p.nombre || '') + ' ' + String(p.valor || '');
+      out.push({ i: i, p: p, id: p.id, n: n, nombre: String(p.nombre || '') + (p.valor && norm(p.nombre).indexOf(norm(p.valor)) < 0 ? ' · ' + p.valor : ''), ubic: String(p.ubicacion || ''), danada: p.estado === 'Dañada', buena: p.estado === 'Buena', nt: norm(texto), vals: valores(texto) });
+    });
+    return out;
+  }
+  function comparar(partes, stock) {
+    var ag = agrupar(partes), filas = filasStock(stock), resto = {};
+    filas.forEach(function (f) { resto[f.i] = f.danada ? 0 : f.n; });
+    var items = [], cuenta = { ok: 0, poco: 0, revisar: 0, falta: 0 }, nPartes = 0;
+    ag.grupos.forEach(function (g) {
+      var df = DEF[g.tipo], datos = g.d, si = [], quiza = [], otras = [];
+      nPartes += g.n;
+      filas.forEach(function (f) {
+        if (f.danada) return;
+        var cand = (df.cats.indexOf(f.p.categoria) >= 0 || df.kw.test(f.nt)) && !(df.ex && df.ex.test(f.nt));
+        if (!cand) return;
+        var r = df.casa(f, datos);
+        if (r.e === 'si') si.push({ f: f, mult: r.n || 1 });
+        else if (r.e === 'quiza') quiza.push({ f: f, nota: r.nota });
+        else otras.push(f);
+      });
+      /* primero las comprobadas como buenas, luego las sin probar */
+      si.sort(function (a, b) { return (b.f.buena ? 1 : 0) - (a.f.buena ? 1 : 0) || b.f.n - a.f.n; });
+      var disp = 0, tomado = 0, necesita = g.n, sinProbar = 0, filasOk = [];
+      si.forEach(function (s) {
+        var libre = resto[s.f.i] * s.mult; disp += libre;
+        if (libre > 0) filasOk.push({ id: s.f.id, nombre: s.f.nombre, n: libre, estado: s.f.p.estado, ubic: s.f.ubic });
+        var t = Math.min(necesita - tomado, libre);
+        if (t > 0) { tomado += t; resto[s.f.i] -= Math.ceil(t / s.mult); if (!s.f.buena) sinProbar += t; }
+      });
+      var dudosas = quiza.filter(function (x) { return resto[x.f.i] > 0; }).map(function (x) { return { id: x.f.id, nombre: x.f.nombre, n: resto[x.f.i], nota: x.nota, ubic: x.f.ubic }; });
+      var estado = disp >= necesita ? 'ok' : disp > 0 ? 'poco' : dudosas.length ? 'revisar' : 'falta';
+      var destino = null;
+      for (var j = 0; j < si.length; j++) { if (!si[j].f.danada) { destino = si[j].f.id; break; } }
+      var alt = otras.filter(function (f) { return f.n > 0; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 3).map(function (f) { return { id: f.id, nombre: f.nombre, n: f.n }; });
+      cuenta[estado]++;
+      items.push({
+        tipo: g.tipo, clave: g.clave, n: g.n, estado: estado, tengo: disp, falta: Math.max(0, necesita - disp),
+        etq: df.etq(datos), nombre: df.nombre(datos), valor: norm(df.nombre(datos)).indexOf(norm(df.valor(datos))) >= 0 ? '' : df.valor(datos), categoria: df.cat,
+        filas: filasOk, dudosas: dudosas, otras: alt, destino: destino, sinProbar: sinProbar, aviso: df.aviso ? df.aviso(datos) : ''
+      });
+    });
+    return { items: items, extras: ag.extras, nPartes: nPartes, cuenta: cuenta };
+  }
+
+  /* texto para copiar o compartir */
+  function textoFaltan(r, nombre) {
+    var l = r.items.filter(function (x) { return x.estado === 'falta' || x.estado === 'poco'; }).map(function (x) {
+      return '• ' + x.falta + ' × ' + x.etq + (x.estado === 'poco' ? ' (tengo ' + x.tengo + ' de ' + x.n + ')' : '');
+    });
+    return 'Me falta para «' + (nombre || 'el circuito') + '»:\n' + (l.length ? l.join('\n') : '• nada, ya tengo todo');
+  }
+
+  API.norm = norm; API.valores = valores; API.agrupar = agrupar; API.comparar = comparar; API.textoFaltan = textoFaltan;
+  API.DEF = DEF; API.subDiodo = subDiodo; API.polar = polar; API.canalMos = canalMos; API.vzDe = vzDe; API.vRegDe = vRegDe; API.relNominal = relNominal;
+  root.TLSIMSTOCK = API;
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+})(typeof window !== 'undefined' ? window : globalThis);
+
 /* ---- ui_draw ---- */
 /* =====================================================================
    SIMULADOR · DIBUJO (canvas 2D): símbolos de cada pieza, cuadrícula, cables
@@ -1562,6 +1992,7 @@
     '.pl-it{border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:10px;padding:6px 4px 6px;cursor:pointer;font:inherit;display:flex;flex-direction:column;align-items:center;gap:4px;min-height:84px}.pl-it canvas{width:60px;height:46px;display:block;flex:0 0 auto}.pl-it span{font-size:11px;line-height:1.15;text-align:center}' +
     '.ls-it{display:flex;gap:10px;align-items:center;border:1px solid var(--border);background:var(--bg);border-radius:12px;padding:10px 12px;margin:0 0 8px;width:100%;color:var(--text);font:inherit;text-align:left;cursor:pointer}.ls-it b{display:block;font-size:14px}.ls-it small{display:block;color:var(--muted);font-size:12px;margin-top:2px}.ls-it .n{font-family:var(--mono);font-size:11px;color:var(--accent);border:1px solid var(--border);border-radius:6px;padding:2px 6px;white-space:nowrap}.ls-it .x{margin-left:auto;font-size:17px}' +
     '.av-it{border-left:4px solid var(--pendiente);background:var(--bg);border-radius:8px;padding:8px 10px;margin:0 0 8px;font-size:13px}.av-it.p{border-color:var(--desguazado)}.av-it.i{border-color:var(--accent)}.av-it button{margin-top:6px;min-height:36px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);font:inherit;padding:0 12px}' +
+    '.pz-res{font-weight:600;font-size:13px;margin:0 0 10px}.pz-it{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-left:4px solid var(--border);background:var(--bg);border-radius:10px;padding:9px 10px;margin:0 0 8px;cursor:pointer;color:var(--text)}div.pz-it{cursor:default}.pz-it.ok{border-left-color:var(--terminado)}.pz-it.poco{border-left-color:var(--pendiente)}.pz-it.revisar{border-left-color:var(--accent)}.pz-it.falta{border-left-color:var(--desguazado)}.pz-sp{width:22px;height:22px;flex:0 0 auto}.pz-it input{width:22px;height:22px;flex:0 0 auto;margin:1px 0 0;accent-color:var(--accent)}.pz-tx{min-width:0;flex:1}.pz-tx b{display:block;font-size:14px;overflow-wrap:anywhere}.pz-tx small{display:block;color:var(--muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}.pz-tx small.pz-st{color:var(--text)}.pz-tx small.pz-av{color:var(--pendiente)}.pz-pie{position:sticky;bottom:0;background:var(--card);padding:6px 0 2px;display:flex;gap:8px}.pz-pie .hj-btn{margin:0;text-align:center;padding:0 8px;flex:1;min-height:44px}.pz-pie .hj-btn.pri{flex:1.6}.pz-pie .hj-btn:disabled{opacity:.5}' +
     '.ay p{margin:0 0 8px;font-size:13px;line-height:1.4}.ay b{color:var(--accent)}.hj-btn{width:100%;min-height:46px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;text-align:left;padding:0 14px;margin:0 0 8px;cursor:pointer}' +
     '.hj-btn.pri{background:var(--grad);border-color:transparent;color:#fff}.hj-btn.pel{border-color:var(--desguazado);color:var(--desguazado)}' +
     '@media (max-width:360px){.sb{min-width:42px;padding:2px 5px}.sb span{font-size:9.5px}.sim-top .tit b{font-size:12px}}' +
@@ -2341,12 +2772,76 @@
     inp.click();
   }
 
+  /* ---------- piezas del circuito comparadas con mi stock ---------- */
+  BUILD.lista = function (d) {
+    d.textContent = '';
+    var cu = cab(d, '¿Tengo lo que necesita?', E.nombre);
+    var K = root.TLSIMSTOCK, D = root.TLD;
+    if (!K || !E.doc.partes.length) { cu.appendChild(el('p', 'sp-desc', 'Pon algunas piezas en el circuito y aquí verás cuáles tienes en tu inventario y cuáles te faltan.')); return; }
+    var stock = D && D.piezas ? D.piezas() : [];
+    var r = K.comparar(E.doc.partes, stock), c = r.cuenta;
+    if (!r.items.length) {
+      cu.appendChild(el('p', 'sp-desc', 'Este circuito solo tiene tierra, fuentes o instrumentos: no hay piezas que comprar.'));
+    } else {
+      var t = [];
+      if (c.ok) t.push(c.ok + (c.ok === 1 ? ' lista' : ' listas'));
+      if (c.poco) t.push(c.poco + ' con pocas unidades');
+      if (c.revisar) t.push(c.revisar + ' por revisar');
+      if (c.falta) t.push(c.falta + (c.falta === 1 ? ' falta' : ' faltan'));
+      var res = el('p', 'pz-res', (c.ok === r.items.length ? '✅ ¡Tienes todo lo necesario! ' : '') + r.items.length + (r.items.length === 1 ? ' tipo de pieza: ' : ' tipos de pieza: ') + t.join(' · '));
+      cu.appendChild(res);
+      if (!stock.length) cu.appendChild(el('p', 'sp-desc', 'Todavía no tienes piezas guardadas en Inventario → Piezas, por eso todo aparece como faltante.'));
+    }
+    var checks = [];
+    function etqSt(it) {
+      var f = it.filas[0], u = f && f.ubic ? ' (📦 ' + f.ubic + ')' : '', mas = it.filas.length > 1 ? ' y ' + (it.filas.length - 1) + ' más' : '';
+      if (it.estado === 'ok') return '✅ Tienes ' + it.tengo + ': ' + f.nombre + u + mas;
+      if (it.estado === 'poco') return '⚠️ Tienes ' + it.tengo + ' de ' + it.n + ' → faltan ' + it.falta + (f ? ' · ' + f.nombre + u : '');
+      if (it.estado === 'revisar') { var q = it.dudosas[0]; return '❓ Revisa «' + q.nombre + '» (' + q.n + (q.ubic ? ', 📦 ' + q.ubic : '') + '): ' + q.nota; }
+      return '❌ No la tienes (faltan ' + it.falta + ')';
+    }
+    r.items.forEach(function (it) {
+      var pide = it.estado !== 'ok', row = el(pide ? 'label' : 'div', 'pz-it ' + it.estado), cb = null;
+      if (!pide) row.appendChild(el('span', 'pz-sp'));
+      if (pide) { cb = el('input'); cb.type = 'checkbox'; cb.checked = it.estado === 'falta' || it.estado === 'poco'; cb.setAttribute('aria-label', 'Agregar ' + it.etq + ' a me falta'); row.appendChild(cb); checks.push({ cb: cb, it: it }); }
+      var tx = el('div', 'pz-tx'); tx.appendChild(el('b', '', it.n + ' × ' + it.etq)); tx.appendChild(el('small', 'pz-st', etqSt(it)));
+      if (it.estado !== 'ok' && it.estado !== 'revisar' && it.otras.length) tx.appendChild(el('small', '', 'Tienes de otros valores: ' + it.otras.map(function (o) { return o.nombre + ' (' + o.n + ')'; }).join(', ')));
+      if (it.estado === 'poco' && it.dudosas.length) tx.appendChild(el('small', '', 'También podrías revisar «' + it.dudosas[0].nombre + '»: ' + it.dudosas[0].nota));
+      if (it.sinProbar) tx.appendChild(el('small', 'pz-av', 'De esas, ' + it.sinProbar + ' sin probar: mídelas antes de armar.'));
+      if (it.aviso) tx.appendChild(el('small', 'pz-av', it.aviso));
+      row.appendChild(tx); cu.appendChild(row);
+    });
+    if (r.extras.length) {
+      cu.appendChild(el('div', 'pl-cat', 'Además necesitas (no se compra aquí)'));
+      r.extras.forEach(function (x) { cu.appendChild(el('p', 'sp-desc', '• ' + x)); });
+    }
+    if (r.items.length) {
+      cu.appendChild(el('p', 'sp-desc', 'La comparación lee nombres, valores y categorías de tu inventario; cuando no puede confirmar una pieza te pide revisarla. Las piezas «Dañadas» no cuentan. Las que ya agregues a «me falta» quedan con cantidad 0 y su mínimo en la cantidad que necesitas.'));
+      var pie = el('div', 'pz-pie'), bAdd = btn('hj-btn pri', '', function () {
+        var sel = checks.filter(function (x) { return x.cb.checked; }).map(function (x) { return { nombre: x.it.nombre, valor: x.it.valor, categoria: x.it.categoria, falta: x.it.estado === 'ok' ? 0 : Math.max(1, x.it.falta), destino: x.it.destino }; });
+        if (!sel.length) { aviso('Marca al menos una pieza'); return; }
+        if (!D || !D.pedirPiezas) { aviso('No se pudo conectar con el inventario'); return; }
+        var o = D.pedirPiezas(sel, E.nombre);
+        if (o.error) { aviso('No se pudo guardar: revisa el espacio del dispositivo'); return; }
+        var n = o.nuevas + o.subidas;
+        aviso(n ? 'Agregadas ' + n + (n === 1 ? ' pieza' : ' piezas') + ' a «me falta» ✔' : 'No había nada que agregar', n ? 'Ver lista' : '', n ? function () { UI.cerrar(); setTimeout(function () { if (D.verCompras) D.verCompras(); }, 120); } : null);
+        BUILD.lista(d);
+      });
+      function actualizar() { var n = checks.filter(function (x) { return x.cb.checked; }).length; bAdd.textContent = '🛒 A «me falta» (' + n + ')'; bAdd.disabled = !n; }
+      checks.forEach(function (x) { x.cb.addEventListener('change', actualizar); });
+      if (checks.length) { pie.appendChild(bAdd); actualizar(); }
+      pie.appendChild(btn('hj-btn', '📋 Copiar', function () { if (TL.copiar) TL.copiar(K.textoFaltan(r, E.nombre)); }));
+      cu.appendChild(pie);
+    }
+  };
+
   /* ---------- menú ---------- */
   BUILD.menu = function (d) {
     var cu = cab(d, 'Menú del simulador');
     cu.appendChild(btn('hj-btn pri', '📂  Circuitos de ejemplo', function () { H.abrir('ejemplos'); }));
     cu.appendChild(btn('hj-btn', '🆕  Circuito nuevo (en blanco)', function () { confirmarCambio(function () { UI.nuevo(); H.cerrar(); }); }));
     cu.appendChild(btn('hj-btn', '💾  Guardar / Mis circuitos', function () { H.abrir('guardados'); }));
+    cu.appendChild(btn('hj-btn', '🧾  ¿Tengo lo que necesita este circuito?', function () { H.abrir('lista'); }));
     cu.appendChild(btn('hj-btn', '⬇️  Exportar este circuito (archivo)', exportarArchivo));
     cu.appendChild(btn('hj-btn', '⬆️  Importar circuito (archivo)', importarArchivo));
     cu.appendChild(btn('hj-btn', '⤢  Ajustar vista al circuito', function () { UI.ajustar(); H.cerrar(); }));
@@ -2362,6 +2857,7 @@
       '<p><b>▶ Simular</b>: los cables cambian de color con el voltaje (rojo +, azul −), los LED brillan según su corriente y aparece <b>⚠ Avisos</b> si algo se sobrecarga o se funde. Con la simulación en marcha, tocar un interruptor lo abre o lo cierra.</p>' +
       '<p><b>Medir</b>: toca un cable o un pin para ver su voltaje. Pon un <b>voltímetro/amperímetro</b> o una <b>Sonda</b> (se ve en el <b>📈 osciloscopio</b>, hasta 4 canales).</p>' +
       '<p><b>Vista</b>: pellizca para acercar, arrastra el fondo para mover, <b>⤢</b> ajusta a la pantalla.</p>' +
+      '<p><b>🧾 ¿Tengo lo que necesita?</b> (menú ☰): compara las piezas del circuito con tu inventario, te dice cuáles tienes, cuáles te faltan y cuáles debes revisar, y puede agregar lo que falta a tu lista de compras.</p>' +
       '<p>Son modelos genéricos y aproximados: sirven para entender un circuito y comparar valores, no sustituyen medir en el banco ni reproducen un componente comercial concreto.</p>';
     cu.appendChild(a); cu.appendChild(btn('hj-btn pri', 'Entendido', function () { H.cerrar(); }));
   };
@@ -2486,9 +2982,20 @@
     if (k < 0) throw new Error('Pin inexistente: ' + ref);
     return doc.pines(q)[k];
   }
-  function construir(ej) {
-    var d = new M.Doc();
-    ej.partes.forEach(function (p) { var q = d.agregar(p[1], p[2], p[3], p[4] || 0, p[5] || null, p[0]); if (!q || q.id !== p[0]) throw new Error('No se pudo agregar ' + p[0]); });
+  /* ov: valores que reemplazan los del ejemplo, p. ej. { R1: { ohm: 330 }, B1: { v: 9 } } (desde las calculadoras).
+     Se respetan los rangos realistas de cada pieza; lo que se tuvo que recortar queda en d.ajustes. */
+  function construir(ej, ov) {
+    var d = new M.Doc(); d.ajustes = [];
+    ej.partes.forEach(function (p) {
+      var pr = p[5] || null, o = ov && ov[p[0]];
+      if (o) pr = Object.assign({}, pr || {}, o);
+      var q = d.agregar(p[1], p[2], p[3], p[4] || 0, pr, p[0]); if (!q || q.id !== p[0]) throw new Error('No se pudo agregar ' + p[0]);
+      if (o) Object.keys(o).forEach(function (k) {
+        var def = TIPOS[p[1]].p[k], pedido = o[k], real = q.p[k];
+        if (!def || typeof pedido !== 'number' || typeof real !== 'number' || !isFinite(pedido)) return;
+        if (Math.abs(real - pedido) > 1e-9 * Math.max(1e-12, Math.abs(pedido))) d.ajustes.push(p[0] + ' · ' + def.etq + ': ' + SIM.fmt(pedido, def.u) + ' → ' + SIM.fmt(real, def.u));
+      });
+    });
     ej.redes.forEach(function (red) {
       for (var k = 1; k < red.length; k++) { var a = pos(d, red[k - 1]), b = pos(d, red[k]); if (a[0] !== b[0] || a[1] !== b[1]) d.agregarCable(a[0], a[1], b[0], b[1], true); }
     });
@@ -2503,11 +3010,22 @@
   /* carga de un ejemplo en el editor */
   if (root.TLSIMUI) {
     var UI = root.TLSIMUI, E = UI.E;
-    UI.ejemplo = function (id, silencioso) {
+    /* opc (opcional, desde las calculadoras): { ov: valores nuevos por pieza, nombre, hint, tdiv (segundos por división; se ajusta al más cercano) } */
+    UI.ejemplo = function (id, silencioso, opc) {
       var ej = porId(id); if (!ej) return;
-      var d = construir(ej); UI.cargarDoc(d.serializar(), ej.nombre, { tdiv: ej.tdiv });
+      opc = opc || {};
+      var d = construir(ej, opc.ov), td = ej.tdiv;
+      if (opc.tdiv && isFinite(opc.tdiv) && opc.tdiv > 0 && UI.TDIV) {
+        var best = UI.TDIV[0], k; for (k = 0; k < UI.TDIV.length; k++) if (Math.abs(Math.log(UI.TDIV[k] / opc.tdiv)) < Math.abs(Math.log(best / opc.tdiv))) best = UI.TDIV[k];
+        td = best;
+      }
+      UI.cargarDoc(d.serializar(), String(opc.nombre || ej.nombre).slice(0, 40), { tdiv: td });
       E.esEjemplo = true; UI.setCorriendo(!silencioso); if (UI.mostrarOsc) UI.mostrarOsc(ej.partes.some(function (p) { return p[1] === 'SONDA'; }));
-      if (!silencioso && root.TL && root.TL.aviso && ej.hint) root.TL.aviso(ej.hint);
+      if (!silencioso && root.TL && root.TL.aviso) {
+        if (d.ajustes.length) root.TL.aviso('El simulador tiene límites realistas y ajusté: ' + d.ajustes.slice(0, 2).join('; ') + (d.ajustes.length > 2 ? '…' : ''));
+        else if (opc.hint || ej.hint) root.TL.aviso(opc.hint || ej.hint);
+      }
+      return d.ajustes;
     };
   }
 })(typeof window !== 'undefined' ? window : globalThis);
